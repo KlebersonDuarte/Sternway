@@ -150,10 +150,18 @@ with_functions() {
 
 @test "a Git that does not answer is not taken as a Git with content" {
   with_functions '
-    prepare_cluster() { :; }; terraform_apply() { :; }; open_gitea() { :; }
+    prepare_cluster() { :; }; forget_interrupted_installs() { :; }; terraform_apply() { :; }; open_gitea() { :; }
     ensure_operator() { :; }; ensure_repository() { :; }; gitea_curl() { return 22; }
     wait_for_applications() { echo waited; }
     up'
   [ "$status" -ne 0 ]
   [[ "$output" != *waited* ]]
+}
+
+@test "an address that answers with an error is not ready" {
+  with_functions '
+    curl() { echo asked >>"$CALLS"; [ "$(grep -c asked "$CALLS")" -gt 2 ]; }
+    wait_for_addresses'
+  [ "$status" -eq 0 ]
+  [ "$(grep -c asked "$CALLS")" -eq 4 ]
 }

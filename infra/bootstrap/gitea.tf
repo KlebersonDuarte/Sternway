@@ -25,10 +25,11 @@ resource "kubernetes_secret_v1" "gitea_operator" {
 }
 
 resource "helm_release" "gitea" {
-  name      = "gitea"
-  namespace = kubernetes_namespace_v1.gitea.metadata[0].name
-  chart     = "${path.module}/../../charts/gitea"
-  timeout   = 300
+  upgrade_install = true
+  name            = "gitea"
+  namespace       = kubernetes_namespace_v1.gitea.metadata[0].name
+  chart           = "${path.module}/../../charts/gitea"
+  timeout         = 900
 
   depends_on = [kubernetes_secret_v1.gitea_operator]
 }

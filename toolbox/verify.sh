@@ -18,8 +18,6 @@ check() {
   printf 'ok  %-58s %3s s\n' "$description" "$elapsed"
 }
 
-address_answers() { curl -fsS -o /dev/null -H "Host: $1" "http://$node:30080$2" 2>/dev/null; }
-
 traefik_replicas_are() { [ "$(k -n traefik get deployment traefik -o jsonpath='{.spec.replicas}')" = "$1" ]; }
 
 set_traefik_replicas_in_git() {

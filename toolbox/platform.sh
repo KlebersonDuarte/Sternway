@@ -136,11 +136,15 @@ prepare_cluster() {
   wait_for_api
 }
 
+forget_interrupted_installs() {
+  k delete secrets -A -l 'owner=helm,status in (pending-install,pending-upgrade,pending-rollback)' >/dev/null
+}
+
 gitea_curl() { curl -fsS --config "$state/gitea.curl" "$@"; }
 
 open_gitea() {
   local password
-  k -n gitea rollout status statefulset/gitea --timeout=180s >/dev/null
+  k -n gitea rollout status statefulset/gitea --timeout=600s >/dev/null
   password=$(k -n gitea get secret gitea-operator -o jsonpath='{.data.password}' | base64 -d)
   (umask 077 && printf 'user = "operator:%s"\n' "$password" >"$state/gitea.curl")
   export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
@@ -198,11 +202,21 @@ pending_applications() {
 }
 
 wait_for_applications() {
-  local pending deadline=$((SECONDS + 420))
+  local pending deadline=$((SECONDS + 900))
   say "Waiting for Argo CD to install the platform"
   until pending=$(pending_applications 2>/dev/null) && [ -z "$pending" ]; do
-    [ "$SECONDS" -lt "$deadline" ] || fail "not ready after 7 minutes:"$'\n'"${pending:-the Kubernetes API does not answer}"
+    [ "$SECONDS" -lt "$deadline" ] || fail "not ready after 15 minutes:"$'\n'"${pending:-the Kubernetes API does not answer}"
     sleep 5
+  done
+}
+
+address_answers() { curl -fsS -o /dev/null -H "Host: $1" "http://$node:30080$2" 2>/dev/null; }
+
+wait_for_addresses() {
+  local deadline=$((SECONDS + 300))
+  until address_answers argocd.localhost /healthz && address_answers git.localhost /api/healthz; do
+    [ "$SECONDS" -lt "$deadline" ] || fail "Argo CD says that everything is ready, but the addresses do not answer."
+    sleep 2
   done
 }
 
@@ -210,6 +224,7 @@ up() {
   local empty
   take_lock
   prepare_cluster
+  forget_interrupted_installs
   say "Installing Argo CD and Gitea"
   terraform_apply bootstrap -var "kubeconfig=$kubeconfig"
   open_gitea
@@ -221,6 +236,7 @@ up() {
     push_platform "chore: initial content of the platform"
   fi
   wait_for_applications
+  wait_for_addresses
   status
 }
 
