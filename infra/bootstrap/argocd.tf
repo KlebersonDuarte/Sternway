@@ -1,0 +1,26 @@
+resource "kubernetes_namespace_v1" "argocd" {
+  metadata {
+    name = "argocd"
+    labels = {
+      "pod-security.kubernetes.io/enforce" = "restricted"
+    }
+  }
+}
+
+resource "helm_release" "argocd" {
+  name       = "argocd"
+  namespace  = kubernetes_namespace_v1.argocd.metadata[0].name
+  repository = "https://argoproj.github.io/argo-helm"
+  chart      = "argo-cd"
+  version    = "10.21.1"
+  timeout    = 480
+  values     = [file("${path.module}/argocd-values.yaml")]
+}
+
+resource "helm_release" "root_application" {
+  name      = "root-application"
+  namespace = kubernetes_namespace_v1.argocd.metadata[0].name
+  chart     = "${path.module}/root-application"
+
+  depends_on = [helm_release.argocd]
+}

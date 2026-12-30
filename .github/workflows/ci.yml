@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: Static checks and command tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose run --rm checks
+
+  platform:
+    name: Platform from zero
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create
+        run: docker compose run --rm platform up
+      - name: Create again without changing anything
+        shell: bash
+        run: |
+          docker compose run --rm platform up | tee again.log
+          grep -q "0 added, 0 changed, 0 destroyed" again.log
+      - name: Verify
+        run: docker compose run --rm platform verify
+      - name: Reach the addresses from outside
+        run: |
+          curl -fsS --retry 5 --retry-all-errors http://argocd.localhost:4200/healthz
+          curl -fsS --retry 5 --retry-all-errors http://git.localhost:4200/api/healthz
+      - name: Show the cluster on failure
+        if: failure()
+        run: |
+          docker compose run --rm platform kubectl get applications,pods -A -o wide
+          docker compose run --rm platform kubectl get events -A --sort-by=.lastTimestamp | tail -n 40
+      - name: Remove
+        if: always()
+        run: docker compose run --rm platform down

@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly cluster=sternway
+readonly node="$cluster-control-plane"
+readonly context="kind-$cluster"
+readonly work="${STERNWAY_WORK:-/work}"
+readonly state="${STERNWAY_STATE:-/state}"
+readonly meminfo="${STERNWAY_MEMINFO:-/proc/meminfo}"
+readonly kubeconfig="$state/kubeconfig"
+readonly ports=(4200 4201)
+readonly minimum_memory_mb=4096
+readonly minimum_disk_mb=10240
+readonly gitea_api=http://127.0.0.1:3000/api/v1
+readonly repository=operator/platform
+
+say() { printf '==> %s\n' "$*"; }
+
+fail() {
+  printf 'error: %s\n' "$*" >&2
+  exit 1
+}
+
+k() { kubectl --kubeconfig "$kubeconfig" --context "$context" "$@"; }
+
+usage() {
+  cat <<'USAGE'
+Usage: docker compose run --rm platform <command>
+
+  up                 create or turn on the platform
+  down               remove the cluster, its data and its state
+  stop               turn the cluster off and keep the data
+  status             applications, addresses and memory
+  sync               send platform/ to the Git server of the cluster
+  verify             check the platform in the real cluster
+  password git       show the password of the user "operator"
+  password argocd    show the password of the user "admin"
+  kubectl <args>     run kubectl in this cluster only
+USAGE
+}
+
+take_lock() {
+  exec 9>"$state/lock"
+  flock -n 9 || fail "another command is changing the platform. Wait for it to finish."
+}
+
+node_status() { docker inspect -f '{{.State.Status}}' "$node" 2>/dev/null || true; }
+
+cluster_is_in_state() {
+  [ -f "$state/cluster.tfstate" ] && jq -e '.resources | length > 0' "$state/cluster.tfstate" >/dev/null 2>&1
+}
+
+cluster_has_no_data() {
+  local volumes
+  volumes=$(docker exec "$node" sh -c 'ls -A /var/local-path-provisioner 2>/dev/null || true') || return 1
+  [ -z "$volumes" ]
+}
+
+require_no_other_cluster() {
+  local others
+  others=$(docker ps --filter label=io.x-k8s.kind.cluster --format '{{.Label "io.x-k8s.kind.cluster"}}' | grep -vx "$cluster" | sort -u | tr '\n' ' ' || true)
+  [ -z "$others" ] || fail "another kind cluster is running: ${others% }. This computer runs one at a time. Nothing was changed."
+}
+
+require_resources() {
+  local memory disk
+  memory=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' "$meminfo")
+  disk=$(df -Pm "$state" | awk 'NR == 2 { print $4 }')
+  [ "$memory" -ge "$minimum_memory_mb" ] || fail "Docker has $memory MB of memory available and the platform needs $minimum_memory_mb MB."
+  [ "$disk" -ge "$minimum_disk_mb" ] || fail "Docker has $disk MB of disk available and the platform needs $minimum_disk_mb MB."
+}
+
+require_free_ports() {
+  local port owner output
+  for port in "${ports[@]}"; do
+    owner=$(docker ps --filter "publish=$port" --format '{{.Names}}' | head -n 1)
+    [ -z "$owner" ] || fail "port $port is used by the container $owner."
+    if ! output=$(docker run --rm --publish "127.0.0.1:$port:80" --entrypoint /bin/true sternway-toolbox 2>&1); then
+      case "$output" in
+        *"not available"* | *"already allocated"* | *"address already in use"*)
+          fail "port $port is used by another program. On Windows, find it with: netstat -ano | findstr :$port" ;;
+        *) fail "Docker could not test port $port: $output" ;;
+      esac
+    fi
+  done
+}
+
+wait_for_api() {
+  kind get kubeconfig --internal --name "$cluster" >"$kubeconfig"
+  chmod 600 "$kubeconfig"
+  for _ in $(seq 60); do
+    k get --raw /readyz >/dev/null 2>&1 && return
+    sleep 2
+  done
+  fail "the Kubernetes API did not answer in 2 minutes."
+}
+
+terraform_apply() {
+  local layer=$1
+  shift
+  export TF_DATA_DIR="$state/terraform-$layer" TF_IN_AUTOMATION=1
+  terraform -chdir="$work/infra/$layer" init -input=false -lockfile=readonly -backend-config="path=$state/$layer.tfstate" >/dev/null
+  terraform -chdir="$work/infra/$layer" apply -input=false -auto-approve "$@"
+}
+
+forget_state() { rm -f "$state"/*.tfstate "$state"/*.tfstate.* "$state"/kubeconfig*; }
+
+create_cluster() {
+  require_no_other_cluster
+  require_resources
+  require_free_ports
+  forget_state
+  say "Creating the cluster"
+  terraform_apply cluster
+}
+
+prepare_cluster() {
+  case "$(node_status)" in
+    running)
+      if ! cluster_is_in_state; then
+        cluster_has_no_data || fail "the cluster exists, but its Terraform state was lost. It may have data, so nothing was changed. To start over, run: down"
+        say "Removing a cluster that was not finished"
+        kind delete cluster --name "$cluster"
+        create_cluster
+      fi
+      ;;
+    "") create_cluster ;;
+    *)
+      cluster_is_in_state || fail "the cluster is off and its Terraform state was lost. It may have data, so nothing was changed. To start over, run: down"
+      require_no_other_cluster
+      require_resources
+      say "Turning on the cluster"
+      docker start "$node" >/dev/null
+      ;;
+  esac
+  wait_for_api
+}
+
+gitea_curl() { curl -fsS --config "$state/gitea.curl" "$@"; }
+
+open_gitea() {
+  local password
+  k -n gitea rollout status statefulset/gitea --timeout=180s >/dev/null
+  password=$(k -n gitea get secret gitea-operator -o jsonpath='{.data.password}' | base64 -d)
+  (umask 077 && printf 'user = "operator:%s"\n' "$password" >"$state/gitea.curl")
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
+  GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'operator:%s' "$password" | base64 -w0)"
+  export GIT_CONFIG_VALUE_0
+  k -n gitea port-forward service/gitea 3000:3000 >/dev/null 2>&1 9>&- &
+  tunnel=$!
+  trap close_gitea EXIT
+  curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:3000/api/healthz 2>/dev/null ||
+    fail "Gitea did not answer."
+}
+
+close_gitea() {
+  rm -f "$state/gitea.curl"
+  [ -z "${tunnel:-}" ] || kill "$tunnel" 2>/dev/null || true
+}
+
+ensure_operator() {
+  k -n gitea exec gitea-0 -- gitea admin user list | awk '{ print $2 }' | grep -qx operator && return
+  # shellcheck disable=SC2016
+  k -n gitea exec gitea-0 -- sh -c \
+    'gitea admin user create --admin --username operator --password "$OPERATOR_PASSWORD" --email operator@sternway.invalid --must-change-password=false' >/dev/null
+}
+
+ensure_repository() {
+  gitea_curl "$gitea_api/repos/$repository" >/dev/null 2>&1 && return
+  gitea_curl -X POST -H 'Content-Type: application/json' -d '{"name":"platform"}' "$gitea_api/user/repos" >/dev/null
+}
+
+repository_is_empty() { [ "$(gitea_curl "$gitea_api/repos/$repository" | jq -r .empty)" = true ]; }
+
+push_platform() {
+  local message=$1 copy
+  copy=$(mktemp -d)
+  git clone -q "http://127.0.0.1:3000/$repository.git" "$copy" 2>/dev/null
+  rm -rf "$copy/platform"
+  cp -r "$work/platform" "$copy/platform"
+  git -C "$copy" add -A
+  if git -C "$copy" diff --cached --quiet; then
+    say "Git already has this content"
+    return
+  fi
+  git -C "$copy" -c user.name=operator -c user.email=operator@sternway.invalid commit -qm "$message"
+  git -C "$copy" push -q origin HEAD:main
+  k -n argocd annotate application root argocd.argoproj.io/refresh=normal --overwrite >/dev/null
+}
+
+pending_applications() {
+  local declared
+  declared=$(find "$work/platform/applications" -name '*.yaml' | wc -l)
+  k -n argocd get applications -o json | jq -r --argjson expected "$((declared + 1))" '
+    (.items[] | select(.status.sync.status != "Synced" or .status.health.status != "Healthy")
+      | "\(.metadata.name) (\(.status.sync.status // "Unknown"), \(.status.health.status // "Unknown")) \([.status.conditions[]?.message] | join(" ") | .[-300:])"),
+    (if (.items | length) < $expected then "\(.items | length) of \($expected) applications exist" else empty end)'
+}
+
+wait_for_applications() {
+  local pending deadline=$((SECONDS + 420))
+  say "Waiting for Argo CD to install the platform"
+  while pending=$(pending_applications) && [ -n "$pending" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || fail "not ready after 7 minutes:"$'\n'"$pending"
+    sleep 5
+  done
+}
+
+up() {
+  take_lock
+  prepare_cluster
+  say "Installing Argo CD and Gitea"
+  terraform_apply bootstrap -var "kubeconfig=$kubeconfig"
+  open_gitea
+  ensure_operator
+  ensure_repository
+  if repository_is_empty; then
+    say "Sending the initial content to Git"
+    push_platform "chore: initial content of the platform"
+  fi
+  wait_for_applications
+  status
+}
+
+down() {
+  take_lock
+  kind delete cluster --name "$cluster"
+  forget_state
+  say "Removed"
+}
+
+stop() {
+  take_lock
+  [ "$(node_status)" = running ] || fail "the platform is not running."
+  docker stop "$node" >/dev/null
+  say "Turned off. The data was kept."
+}
+
+require_running() {
+  [ "$(node_status)" = running ] && [ -f "$kubeconfig" ] || fail "the platform is not running. Start it with: up"
+}
+
+status() {
+  require_running
+  k -n argocd get applications -o custom-columns='APPLICATION:.metadata.name,GIT:.status.sync.status,HEALTH:.status.health.status'
+  printf '\nMemory: %s\n\n' "$(docker stats --no-stream --format '{{.MemUsage}}' "$node")"
+  printf 'Argo CD  http://argocd.localhost:4200  user admin\n'
+  printf 'Git      http://git.localhost:4200     user operator\n'
+}
+
+sync() {
+  require_running
+  take_lock
+  open_gitea
+  push_platform "${1:-chore: update the platform}"
+}
+
+password() {
+  require_running
+  case "${1:-}" in
+    git) k -n gitea get secret gitea-operator -o jsonpath='{.data.password}' | base64 -d ;;
+    argocd) k -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d ;;
+    *) fail "choose one: password git, or password argocd" ;;
+  esac
+  printf '\n'
+}
+
+main() {
+  local command=${1:-help}
+  shift || true
+  case "$command" in
+    up | down | stop | status) "$command" ;;
+    sync | password) "$command" "$@" ;;
+    kubectl)
+      require_running
+      k "$@"
+      ;;
+    verify)
+      require_running
+      # shellcheck source=toolbox/verify.sh
+      source "$work/toolbox/verify.sh"
+      verify
+      ;;
+    help | -h | --help) usage ;;
+    *)
+      usage >&2
+      fail "unknown command: $command"
+      ;;
+  esac
+}
+
+main "$@"
