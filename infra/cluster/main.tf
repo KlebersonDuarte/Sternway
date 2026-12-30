@@ -31,7 +31,8 @@ resource "kind_cluster" "sternway" {
     node {
       role = "control-plane"
 
-      # With one node there is nobody to elect, and a slow disk would restart these components.
+      # A slow disk stops etcd and restarts the control plane. This cluster can be created again,
+      # so it does not wait for the disk on each write, and one node has nobody to elect.
       kubeadm_config_patches = [
         yamlencode({
           kind = "ClusterConfiguration"
@@ -43,6 +44,11 @@ resource "kind_cluster" "sternway" {
           }
           scheduler = {
             extraArgs = [{ name = "leader-elect", value = "false" }]
+          }
+          etcd = {
+            local = {
+              extraArgs = [{ name = "unsafe-no-fsync", value = "true" }]
+            }
           }
         })
       ]

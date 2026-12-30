@@ -170,7 +170,7 @@ ensure_repository() {
   gitea_curl -X POST -H 'Content-Type: application/json' -d '{"name":"platform"}' "$gitea_api/user/repos" >/dev/null
 }
 
-repository_is_empty() { [ "$(gitea_curl "$gitea_api/repos/$repository" | jq -r .empty)" = true ]; }
+repository_is_empty() { gitea_curl "$gitea_api/repos/$repository" | jq -r .empty; }
 
 push_platform() {
   local message=$1 copy
@@ -200,13 +200,14 @@ pending_applications() {
 wait_for_applications() {
   local pending deadline=$((SECONDS + 420))
   say "Waiting for Argo CD to install the platform"
-  while pending=$(pending_applications) && [ -n "$pending" ]; do
-    [ "$SECONDS" -lt "$deadline" ] || fail "not ready after 7 minutes:"$'\n'"$pending"
+  until pending=$(pending_applications 2>/dev/null) && [ -z "$pending" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || fail "not ready after 7 minutes:"$'\n'"${pending:-the Kubernetes API does not answer}"
     sleep 5
   done
 }
 
 up() {
+  local empty
   take_lock
   prepare_cluster
   say "Installing Argo CD and Gitea"
@@ -214,7 +215,8 @@ up() {
   open_gitea
   ensure_operator
   ensure_repository
-  if repository_is_empty; then
+  empty=$(repository_is_empty)
+  if [ "$empty" = true ]; then
     say "Sending the initial content to Git"
     push_platform "chore: initial content of the platform"
   fi
@@ -289,4 +291,4 @@ main() {
   esac
 }
 
-main "$@"
+[ "${BASH_SOURCE[0]}" != "$0" ] || main "$@"

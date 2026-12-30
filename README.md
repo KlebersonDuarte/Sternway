@@ -57,6 +57,7 @@ flowchart LR
 ## Before you run it
 
 - The container receives the Docker socket, which gives control over Docker. It is how kind creates a cluster. The commands act only on what is named `sternway`, and refuse to start beside another kind cluster.
+- etcd does not wait for the disk, because a slow SSD stopped the cluster in the tests. After a power cut the cluster may need `down` and `up`, which removes its Git history.
 - Everything listens on `127.0.0.1`, without HTTPS. This is a local laboratory, not a production installation.
 
 ## Tests

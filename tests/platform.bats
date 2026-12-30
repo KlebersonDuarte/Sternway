@@ -135,3 +135,25 @@ with_state() { echo '{"resources":[{}]}' >"$STERNWAY_STATE/cluster.tfstate"; }
     [[ "$output" == *"not running"* ]]
   done
 }
+
+with_functions() {
+  run bash -c 'source "$1"; sleep() { :; }; eval "$2"' _ "$BATS_TEST_DIRNAME/../toolbox/platform.sh" "$1"
+}
+
+@test "an API that does not answer is not a ready platform" {
+  with_functions '
+    pending_applications() { echo asked >>"$CALLS"; [ "$(grep -c asked "$CALLS")" -gt 2 ]; }
+    wait_for_applications'
+  [ "$status" -eq 0 ]
+  [ "$(grep -c asked "$CALLS")" -eq 3 ]
+}
+
+@test "a Git that does not answer is not taken as a Git with content" {
+  with_functions '
+    prepare_cluster() { :; }; terraform_apply() { :; }; open_gitea() { :; }
+    ensure_operator() { :; }; ensure_repository() { :; }; gitea_curl() { return 22; }
+    wait_for_applications() { echo waited; }
+    up'
+  [ "$status" -ne 0 ]
+  [[ "$output" != *waited* ]]
+}
