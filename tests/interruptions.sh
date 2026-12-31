@@ -10,7 +10,7 @@ platform() { docker compose run --rm -T platform "$@"; }
 
 commits() {
   platform kubectl -n gitea exec gitea-0 -- \
-    git -C /var/lib/gitea/git/repositories/operator/platform.git rev-list --count main
+    git -C /var/lib/gitea/git/repositories/operator/platform.git rev-list --count main | tail -n 1
 }
 
 up() {
@@ -47,7 +47,8 @@ up "Recovers from a stop while installing"
 before=$(commits)
 platform stop
 up "Turns on again after being turned off"
-[ "$(commits)" = "$before" ] || { echo "error: the Git history changed"; exit 1; }
+after=$(commits)
+[ "$after" = "$before" ] || { echo "error: the Git history had $before commits and has $after"; exit 1; }
 echo "ok  The Git history was kept: $before commits"
 
 docker rm -f -v "$node" >/dev/null
