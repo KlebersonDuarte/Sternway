@@ -1,0 +1,10 @@
+image: ghcr.io/klebersonduarte/appointments-api:1.1.0@sha256:274e2cbb48b6cba27fa0f838708a7bc3d68fe95cfcda0f35823671cd8f538a05
+host: appointments.localhost
+metricsPort: 9100
+env:
+  BUSINESS_TIMEZONE: America/Sao_Paulo
+secretEnv:
+  DATABASE_URL:
+    secret: appointments-database
+    key: url
+prepareCommand: [python, -m, app.create_tables]

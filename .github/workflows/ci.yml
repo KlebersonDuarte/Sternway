@@ -51,10 +51,14 @@ jobs:
           grep -q "0 added, 0 changed, 0 destroyed" again.log
       - name: Verify
         run: docker compose run --rm platform verify
+      - name: Exchange versions while requests arrive
+        run: tests/publication.sh ghcr.io/klebersonduarte/appointments-api:sha-d29bdee@sha256:66b7b80ee630b401ccbe806040a5ca8f241d826716a1dc8bef0d8c7c44930ada
       - name: Reach the addresses from outside
         run: |
           curl -fsS --retry 5 --retry-all-errors http://argocd.localhost:4200/healthz
           curl -fsS --retry 5 --retry-all-errors http://git.localhost:4200/api/healthz
+          curl -fsS --retry 5 --retry-all-errors http://appointments.localhost:4200/readyz
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://appointments.localhost:4200/metrics)" = 404 ]
       - name: Show the cluster on failure
         if: failure()
         run: |

@@ -1,0 +1,14 @@
+image: ""
+host: ""
+replicas: 2
+port: 8000
+metricsPort: null
+env: {}
+secretEnv: {}
+prepareCommand: []
+probes:
+  alive: /livez
+  ready: /readyz
+resources:
+  requests: { cpu: 50m, memory: 96Mi }
+  limits: { memory: 256Mi }

@@ -11,6 +11,14 @@ for chart in charts/gitea infra/bootstrap/root-application; do
   helm lint --strict "$chart" >/dev/null
   helm template check "$chart" --namespace check | kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.37.0
 done
+for application in platform/applications/*.yaml; do
+  values=$(yq '.spec.source.helm.valueFiles[0] // ""' "$application")
+  [ -n "$values" ] || continue
+  chart=$(yq .spec.source.path "$application")
+  helm lint --strict "$chart" --values ".$values" >/dev/null
+  helm template "$(yq .metadata.name "$application")" "$chart" --namespace check --values ".$values" |
+    kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.37.0
+done
 kubeconform -strict -summary -ignore-missing-schemas platform
 echo "external charts with our values"
 render() {

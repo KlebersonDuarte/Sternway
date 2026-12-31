@@ -1,0 +1,3 @@
+database: appointments
+passwordSecret: appointments-database
+clients: [appointments]

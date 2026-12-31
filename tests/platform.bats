@@ -154,13 +154,14 @@ with_functions() {
   [ "$(grep -c asked "$CALLS")" -eq 3 ]
 }
 
-@test "a Git that does not answer is not taken as a Git with content" {
+@test "a Git that does not answer stops the command with a reason" {
   with_functions '
     prepare_cluster() { :; }; forget_interrupted_installs() { :; }; terraform_apply() { :; }; open_gitea() { :; }
-    ensure_operator() { :; }; ensure_repository() { :; }; gitea_curl() { return 22; }
+    ensure_operator() { :; }; ensure_repository() { :; }; git() { return 128; }
     wait_for_applications() { echo waited; }
     up'
   [ "$status" -ne 0 ]
+  [[ "$output" == *"the Git server of the cluster refused"* ]]
   [[ "$output" != *waited* ]]
 }
 
@@ -169,5 +170,64 @@ with_functions() {
     curl() { echo asked >>"$CALLS"; [ "$(grep -c asked "$CALLS")" -gt 2 ]; }
     wait_for_addresses'
   [ "$status" -eq 0 ]
-  [ "$(grep -c asked "$CALLS")" -eq 4 ]
+  [ "$(grep -c asked "$CALLS")" -eq 5 ]
+}
+
+with_git_server() {
+  server="$BATS_TEST_TMPDIR/server"
+  export HOME="$BATS_TEST_TMPDIR"
+  git init -q --bare -b main "$server"
+  git config --global "url.$server.insteadOf" http://127.0.0.1:3000/operator/platform.git
+  mkdir -p "$STERNWAY_WORK/platform" "$STERNWAY_WORK/charts" "$STERNWAY_WORK/environments/local"
+  echo first >"$STERNWAY_WORK/platform/file"
+  echo first >"$STERNWAY_WORK/charts/file"
+  printf 'image: example.com/shop:1.0.0@sha256:%064d\nreplicas: 2\n' 1 >"$STERNWAY_WORK/environments/local/shop.yaml"
+}
+
+in_git() { git -C "$server" show "main:$1"; }
+
+publish() {
+  with_functions 'require_running() { :; }; open_gitea() { :; }; publish '"$*"
+}
+
+@test "an update changes the platform and never the published version" {
+  with_git_server
+  with_functions 'push_platform initial'
+  [ "$status" -eq 0 ]
+  publish shop "example.com/shop:1.1.0@sha256:$(printf '%064d' 2)"
+  [ "$status" -eq 0 ]
+
+  echo second >"$STERNWAY_WORK/platform/file"
+  echo 'image: other' >"$STERNWAY_WORK/environments/local/new.yaml"
+  with_functions 'push_platform update'
+
+  [ "$status" -eq 0 ]
+  [ "$(in_git platform/file)" = second ]
+  [[ "$(in_git environments/local/shop.yaml)" == "image: example.com/shop:1.1.0@"*"replicas: 2" ]]
+  [ "$(in_git environments/local/new.yaml)" = "image: other" ]
+}
+
+@test "an update without changes makes no commit" {
+  with_git_server
+  with_functions 'push_platform initial; push_platform again'
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$server" rev-list --count main)" -eq 1 ]
+}
+
+@test "publishing says what changed in the commit" {
+  with_git_server
+  with_functions 'push_platform initial'
+  publish shop "example.com/shop:1.1.0@sha256:$(printf '%064d' 2)"
+  [ "$(git -C "$server" log -1 --format=%s main)" = "deploy: shop example.com/shop:1.1.0" ]
+}
+
+@test "publishing refuses an image without digest and an unknown application" {
+  with_git_server
+  with_functions 'push_platform initial'
+  publish shop example.com/shop:1.1.0
+  [ "$status" -eq 1 ]
+  publish missing "example.com/shop:1.1.0@sha256:$(printf '%064d' 2)"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"missing does not have an image"* ]]
+  [ "$(git -C "$server" rev-list --count main)" -eq 1 ]
 }
