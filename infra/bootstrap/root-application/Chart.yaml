@@ -1,0 +1,4 @@
+apiVersion: v2
+name: root-application
+description: The first Argo CD application, which installs every other one
+version: 0.1.0

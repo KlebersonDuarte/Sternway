@@ -1,0 +1,173 @@
+setup() {
+  export STERNWAY_WORK="$BATS_TEST_TMPDIR/work" STERNWAY_STATE="$BATS_TEST_TMPDIR/state"
+  export STERNWAY_MEMINFO="$BATS_TEST_TMPDIR/meminfo" CALLS="$BATS_TEST_TMPDIR/calls"
+  export FAKE_STATUS="" FAKE_CLUSTERS="" FAKE_PORT_OWNER="" FAKE_PORT_ERROR="" FAKE_VOLUMES=""
+  mkdir -p "$STERNWAY_WORK" "$STERNWAY_STATE" "$BATS_TEST_TMPDIR/bin"
+  printf 'MemAvailable: 7000000 kB\n' >"$STERNWAY_MEMINFO"
+  : >"$CALLS"
+  write_fakes
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+}
+
+write_fakes() {
+  cat >"$BATS_TEST_TMPDIR/bin/docker" <<'FAKE'
+#!/usr/bin/env bash
+echo "docker $*" >>"$CALLS"
+case "$*" in
+  inspect*) [ -n "$FAKE_STATUS" ] && echo "$FAKE_STATUS" || exit 1 ;;
+  *label=io.x-k8s.kind.cluster*) [ -z "$FAKE_CLUSTERS" ] || printf '%s\n' $FAKE_CLUSTERS ;;
+  *publish=*) [ -z "$FAKE_PORT_OWNER" ] || echo "$FAKE_PORT_OWNER" ;;
+  run*) [ -z "$FAKE_PORT_ERROR" ] || { echo "$FAKE_PORT_ERROR" >&2; exit 125; } ;;
+  exec*) [ "$FAKE_VOLUMES" != unreadable ] || exit 1; echo "$FAKE_VOLUMES" ;;
+esac
+FAKE
+  for name in kind terraform kubectl; do
+    printf '#!/usr/bin/env bash\necho "%s $*" >>"$CALLS"\nexit "${FAKE_%s_EXIT:-0}"\n' "$name" "${name^^}" >"$BATS_TEST_TMPDIR/bin/$name"
+  done
+  chmod +x "$BATS_TEST_TMPDIR/bin/"*
+}
+
+platform() { run "$BATS_TEST_DIRNAME/../toolbox/platform.sh" "$@"; }
+
+nothing_was_changed() { ! grep -E '^(kind (create|delete)|terraform .* apply|docker (start|stop|rm))' "$CALLS"; }
+
+with_state() { echo '{"resources":[{}]}' >"$STERNWAY_STATE/cluster.tfstate"; }
+
+@test "without a command, shows the commands" {
+  platform
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"up "*"down "* ]]
+}
+
+@test "an unknown command is refused" {
+  platform upp
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"unknown command: upp"* ]]
+}
+
+@test "refuses to start beside another cluster" {
+  FAKE_CLUSTERS="seatrush" platform up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"another kind cluster is running: seatrush."* ]]
+  nothing_was_changed
+}
+
+@test "refuses to turn on beside another cluster" {
+  with_state
+  FAKE_STATUS=exited FAKE_CLUSTERS="seatrush" platform up
+  [ "$status" -eq 1 ]
+  nothing_was_changed
+}
+
+@test "refuses to start with little memory" {
+  printf 'MemAvailable: 1048576 kB\n' >"$STERNWAY_MEMINFO"
+  platform up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"1024 MB of memory"*"4096 MB"* ]]
+  nothing_was_changed
+}
+
+@test "names the container that uses the port" {
+  FAKE_PORT_OWNER=transferguard-console platform up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"port 4200 is used by the container transferguard-console"* ]]
+  nothing_was_changed
+}
+
+@test "explains how to find another program on the port" {
+  FAKE_PORT_ERROR="ports are not available: exposing port TCP 127.0.0.1:4200" platform up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"netstat -ano | findstr :4200"* ]]
+  nothing_was_changed
+}
+
+@test "shows an unexpected Docker error instead of blaming the port" {
+  FAKE_PORT_ERROR="no space left on device" platform up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no space left on device"* ]]
+  nothing_was_changed
+}
+
+@test "never removes a running cluster with data and without state" {
+  FAKE_STATUS=running FAKE_VOLUMES="pvc-1" platform up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"state was lost"* ]]
+  nothing_was_changed
+}
+
+@test "never removes a cluster when its data cannot be read" {
+  FAKE_STATUS=running FAKE_VOLUMES=unreadable platform up
+  [ "$status" -eq 1 ]
+  nothing_was_changed
+}
+
+@test "never removes a stopped cluster without state" {
+  FAKE_STATUS=exited platform up
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"state was lost"* ]]
+  nothing_was_changed
+}
+
+@test "rebuilds a cluster interrupted before having data" {
+  FAKE_STATUS=running FAKE_TERRAFORM_EXIT=1 platform up
+  grep -q '^kind delete cluster --name sternway$' "$CALLS"
+  grep -q '^terraform .*infra/cluster' "$CALLS"
+}
+
+@test "two commands do not change the platform together" {
+  exec 8>"$STERNWAY_STATE/lock"
+  flock -n 8
+  platform down
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"another command is changing the platform"* ]]
+  nothing_was_changed
+}
+
+@test "the cluster does not turn on by itself with the computer" {
+  with_state
+  FAKE_STATUS=exited platform up
+  grep -q '^docker update --restart=no sternway-control-plane$' "$CALLS"
+}
+
+@test "down with nothing created finishes without error" {
+  platform down
+  [ "$status" -eq 0 ]
+}
+
+@test "commands that need the cluster say how to start it" {
+  for command in status sync stop verify "password git" "kubectl get pods"; do
+    platform $command
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"not running"* ]]
+  done
+}
+
+with_functions() {
+  run bash -c 'source "$1"; sleep() { :; }; eval "$2"' _ "$BATS_TEST_DIRNAME/../toolbox/platform.sh" "$1"
+}
+
+@test "an API that does not answer is not a ready platform" {
+  with_functions '
+    pending_applications() { echo asked >>"$CALLS"; [ "$(grep -c asked "$CALLS")" -gt 2 ]; }
+    wait_for_applications'
+  [ "$status" -eq 0 ]
+  [ "$(grep -c asked "$CALLS")" -eq 3 ]
+}
+
+@test "a Git that does not answer is not taken as a Git with content" {
+  with_functions '
+    prepare_cluster() { :; }; forget_interrupted_installs() { :; }; terraform_apply() { :; }; open_gitea() { :; }
+    ensure_operator() { :; }; ensure_repository() { :; }; gitea_curl() { return 22; }
+    wait_for_applications() { echo waited; }
+    up'
+  [ "$status" -ne 0 ]
+  [[ "$output" != *waited* ]]
+}
+
+@test "an address that answers with an error is not ready" {
+  with_functions '
+    curl() { echo asked >>"$CALLS"; [ "$(grep -c asked "$CALLS")" -gt 2 ]; }
+    wait_for_addresses'
+  [ "$status" -eq 0 ]
+  [ "$(grep -c asked "$CALLS")" -eq 4 ]
+}
