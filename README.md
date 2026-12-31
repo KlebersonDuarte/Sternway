@@ -4,7 +4,7 @@ A local deployment platform that publishes a version from Git, measures it with 
 
 *Sternway* is the movement of a ship backwards.
 
-> **Status:** the foundation is ready. A cluster, Argo CD and a Git server are created with one command, and the cluster always returns to what Git says. The controller that judges each version is not written yet.
+> **Status:** a real API with PostgreSQL runs on the platform. A commit exchanges its version without losing requests, and the cluster always returns to what Git says. The controller that judges each version is not written yet, so for now a person undoes a bad one.
 
 ## Run it
 
@@ -16,6 +16,7 @@ docker compose run --rm platform up
 
 | Address | What it is | User |
 |---|---|---|
+| http://appointments.localhost:4200/docs | [appointments-api](https://github.com/KlebersonDuarte/appointments-api), the application being published | |
 | http://argocd.localhost:4200 | Argo CD | `admin` |
 | http://git.localhost:4200 | Git server that commands the cluster | `operator` |
 
@@ -33,7 +34,8 @@ docker compose run --rm platform password git
 | `down` | Removes the cluster, its data and its state |
 | `status` | Applications, memory and addresses |
 | `verify` | Checks the platform in the real cluster |
-| `sync` | Sends `platform/` to the Git server of the cluster |
+| `publish <application> <image>` | Writes a new version of the application in Git |
+| `sync` | Sends `platform/` and `charts/` to the Git server of the cluster |
 | `kubectl` | Runs `kubectl` in this cluster only |
 
 ## How it works
@@ -44,15 +46,21 @@ flowchart LR
   subgraph Local Kubernetes cluster
     GIT[(Gitea)] -->|what should run| ARGO[Argo CD]
     ARGO -->|installs and corrects| GW[Traefik with Gateway API]
+    ARGO -->|exchanges versions| API[appointments-api, two copies]
+    GW --> API --> DB[(PostgreSQL)]
   end
   USER[Browser] -->|127.0.0.1:4200| GW
 ```
 
 **Terraform stops where Git starts.** It creates only what must exist before Git can command: the cluster, Argo CD, the Git server and its password. Argo CD installs the rest from [`platform/`](platform). No object has two owners.
 
-**The Git server lives in the cluster.** A robot will write commits there. This way it needs no GitHub token and does not write in this repository. The content of `platform/` is sent once, when that Git is empty.
+**The Git server lives in the cluster.** A robot will write commits there. This way it needs no GitHub token and does not write in this repository. `up` sends `platform/` and `charts/` to it, and never overwrites `environments/`, where the versions are published.
 
-**The state is not in this folder.** The Terraform state has the key of the cluster, so it stays in the Docker volume `sternway-state`. The Git password does not enter the state: it is an ephemeral value sent to a write-only attribute.
+**The state is not in this folder.** The Terraform state has the key of the cluster, so it stays in the Docker volume `sternway-state`. The passwords do not enter the state: they are ephemeral values sent to a write-only attribute.
+
+**One chart for any application.** [`charts/web-service`](charts/web-service) knows nothing about this API. A schema refuses an image without digest, an unknown field or zero copies before they reach the cluster. The database has its own chart, and a network rule lets only the API reach it.
+
+**A new version waits outside until it is ready.** The old copies keep answering while the new ones download, prepare the tables and pass the check. An image that does not exist never receives a request.
 
 ## Before you run it
 
@@ -66,11 +74,11 @@ flowchart LR
 docker compose run --rm checks
 ```
 
-Shell, Terraform, charts, manifests and every refusal of the command, with a false Docker. CI also creates the whole platform from zero, creates it again to prove that nothing changes, and runs `verify`. Another job stops the command in the middle, removes the cluster from outside and turns it off, and `up` has to recover each time ([`tests/interruptions.sh`](tests/interruptions.sh)).
+Shell, Terraform, charts, manifests and every refusal of the command, with a false Docker. CI also creates the whole platform from zero, creates it again to prove that nothing changes, and runs `verify`, which books an appointment and restarts the database and the API. Then it exchanges versions while requests arrive and none can fail ([`tests/publication.sh`](tests/publication.sh)). Another job stops the command in the middle, removes the cluster from outside and turns it off, and `up` has to recover each time ([`tests/interruptions.sh`](tests/interruptions.sh)).
 
 ## Versions
 
-Kubernetes 1.37 in kind 0.33 · Argo CD 3.6 · Terraform 1.17 · Helm 4.3 · Traefik 3.8 with Gateway API 1.7 · Gitea 29. Images are fixed by digest.
+Kubernetes 1.37 in kind 0.33 · Argo CD 3.6 · Terraform 1.17 · Helm 4.3 · Traefik 3.8 with Gateway API 1.7 · Gitea 29 · PostgreSQL 16. Images are fixed by digest.
 
 ## License
 
