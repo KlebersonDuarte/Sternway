@@ -45,3 +45,45 @@ database() { run helm template shop-database "$charts/postgres" --values "$envir
   [ "$status" -eq 0 ]
   [[ "$output" != *initContainers* && "$output" != *secretKeyRef* ]]
 }
+
+@test "each copy says its version and the beginning of its digest" {
+  service --set "image=example.com:5000/shop:1.2.0-rc.1@sha256:abcdef0$(printf '%057d' 1)" --show-only templates/deployment.yaml
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'app.kubernetes.io/version: "1.2.0-rc.1"'* ]]
+  [[ "$output" == *'sternway/digest: "abcdef0"'* ]]
+}
+
+@test "a digest made only of numbers continues to be text" {
+  service --set "image=example.com/shop:10@sha256:$(printf '%064d' 1)" --show-only templates/deployment.yaml
+  [[ "$output" == *'version: "10"'* && "$output" == *'digest: "0000000"'* ]]
+}
+
+@test "a tag that cannot be a label is refused" {
+  for tag in "$(printf 'a%.0s' {1..64})" 1.0.0- _next; do
+    service --set "image=example.com/shop:$tag@sha256:$(printf '%064d' 1)"
+    [ "$status" -ne 0 ]
+  done
+}
+
+@test "Prometheus reads copies only in the declared namespaces" {
+  run helm template observation "$charts/observation" --namespace observation --values "$environment/observation.yaml"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *ClusterRole* ]]
+  [ "$(grep -c '^kind: Role$' <<<"$output")" -eq 1 ]
+}
+
+@test "the synthetic requests use only the image made from this code" {
+  run helm template traffic "$charts/traffic" --values "$environment/appointments-traffic.yaml" --set image=sternway:latest
+  [ "$status" -ne 0 ]
+}
+
+@test "the dashboard file is valid and cannot be edited" {
+  jq -e '.uid == "versions" and .editable == false' "$charts/observation/dashboards/versions.json"
+}
+
+@test "the installed dashboard includes its header" {
+  run helm template observation "$charts/observation" --namespace observation --values "$environment/observation.yaml"
+  [ "$status" -eq 0 ]
+  yq 'select(.kind == "ConfigMap") | .data."versions.json" | select(.)' <<<"$output" |
+    jq -e '.panels[0].options.content | contains("<strong>Sternway</strong>")'
+}
