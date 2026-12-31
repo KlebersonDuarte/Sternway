@@ -1,0 +1,68 @@
+<style>
+  body.page-dashboard {
+    --paper: #f7f3e8; --ink: #1f2a33; --sea: #2f7f9e; --hairline: rgba(31, 42, 51, 0.09);
+    --chart: "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", Georgia, serif;
+    background:
+      repeating-linear-gradient(0deg, var(--hairline) 0 1px, transparent 1px 96px),
+      repeating-linear-gradient(90deg, var(--hairline) 0 1px, transparent 1px 96px),
+      var(--paper);
+  }
+  .page-dashboard .react-grid-item section[data-testid^="data-testid Panel header"] {
+    background: rgba(255, 253, 247, 0.86);
+    border: 1px solid var(--ink);
+    border-radius: 0;
+    box-shadow: inset 0 0 0 3px rgba(255, 253, 247, 1), inset 0 0 0 4px rgba(31, 42, 51, 0.28);
+    animation: surface 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+  .page-dashboard .react-grid-item section[data-testid="data-testid Panel header "] {
+    background: none; border: 0; box-shadow: none;
+  }
+  .page-dashboard section h2 {
+    font-family: var(--chart); font-style: italic; font-size: 16px; color: var(--ink);
+  }
+  .page-dashboard section[data-testid="data-testid Panel header Track"] canvas {
+    animation: course 1.8s cubic-bezier(0.45, 0.05, 0.2, 1) backwards;
+  }
+  .chart-title {
+    position: relative; display: flex; align-items: center; gap: 18px; height: 100%;
+    padding: 0 4px 12px; color: var(--ink); overflow: hidden;
+  }
+  .chart-title::after {
+    content: ""; position: absolute; inset: auto 0 0; height: 7px; border: 1px solid var(--ink);
+    background: repeating-linear-gradient(90deg, var(--ink) 0 48px, var(--paper) 48px 96px);
+    animation: course 1.2s cubic-bezier(0.45, 0.05, 0.2, 1) backwards;
+  }
+  .chart-title svg { flex: none; width: 74px; height: 74px; }
+  .chart-title .needle { transform-origin: 50px 50px; animation: settle 2.6s cubic-bezier(0.3, 0.1, 0.2, 1) backwards; }
+  .chart-title strong { display: block; font: italic 600 34px/1.1 var(--chart); letter-spacing: 0.01em; }
+  .chart-title span { display: block; margin-top: 4px; font-size: 14px; line-height: 1.4; }
+  @media (max-width: 768px) {
+    .chart-title { gap: 12px; }
+    .chart-title svg { width: 52px; height: 52px; }
+    .chart-title strong { font-size: 26px; }
+    .chart-title span { font-size: 13px; }
+  }
+  @keyframes surface { from { opacity: 0; transform: translateY(10px); } }
+  @keyframes course { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+  @keyframes settle { 0% { transform: rotate(-140deg); } 45% { transform: rotate(24deg); } 70% { transform: rotate(-9deg); } 88% { transform: rotate(3deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .page-dashboard section, .page-dashboard section *, .chart-title, .chart-title * , .chart-title::after { animation: none !important; }
+  }
+</style>
+<div class="chart-title">
+  <svg viewBox="0 0 100 100" aria-hidden="true" fill="none" stroke="#1f2a33">
+    <circle cx="50" cy="50" r="46" />
+    <circle cx="50" cy="50" r="41" stroke-width="5" stroke-dasharray="1 6.155" />
+    <circle cx="50" cy="50" r="33" stroke-width="0.7" />
+    <g class="needle" stroke-width="0.8" stroke-linejoin="round">
+      <path d="M50 21 55.500 44.500 79 50 55.500 55.500 50 79 44.500 55.500 21 50 44.500 44.500Z" fill="#f7f3e8" transform="rotate(45 50 50) translate(12 12) scale(0.760)" />
+      <path d="M50 12 57 43 88 50 57 57 50 88 43 57 12 50 43 43Z" fill="#f7f3e8" />
+      <path d="M50 12V50L43 43ZM88 50H50L57 43ZM50 88V50L57 57ZM12 50H50L43 57Z" fill="#1f2a33" />
+      <path d="M50 12V50L43 43Z" fill="#2f7f9e" />
+    </g>
+  </svg>
+  <div>
+    <strong>Sternway</strong>
+    <span>One lane for each version. When a version goes back, the course returns to the lane it came from.</span>
+  </div>
+</div>

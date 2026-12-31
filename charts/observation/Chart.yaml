@@ -1,0 +1,5 @@
+apiVersion: v2
+name: observation
+description: Prometheus and Grafana that read only the declared applications
+version: 0.1.0
+type: application
