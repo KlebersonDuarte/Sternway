@@ -1,3 +1,9 @@
+{{- define "web-service.version" -}}
+{{- $parts := splitList "@sha256:" .Values.image -}}
+app.kubernetes.io/version: {{ first $parts | splitList ":" | last | quote }}
+sternway/digest: {{ last $parts | trunc 7 | quote }}
+{{- end }}
+
 {{- define "web-service.container" -}}
 image: {{ .Values.image }}
 securityContext:
