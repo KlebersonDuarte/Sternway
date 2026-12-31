@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name }}
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.prepareCommand }}
+      initContainers:
+        - name: prepare
+          command: {{ toJson . }}
+          {{- include "web-service.container" $ | nindent 10 }}
+      {{- end }}
+      containers:
+        - name: web
+          {{- include "web-service.container" . | nindent 10 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+            {{- with .Values.metricsPort }}
+            - name: metrics
+              containerPort: {{ . }}
+            {{- end }}
+          startupProbe:
+            httpGet: { path: {{ .Values.probes.alive }}, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: {{ .Values.probes.alive }}, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          readinessProbe:
+            httpGet: { path: {{ .Values.probes.ready }}, port: http }
+            periodSeconds: 3
+            timeoutSeconds: 6
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+      volumes:
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: postgres
+description: One PostgreSQL that only the named applications can reach
+version: 0.1.0
+type: application

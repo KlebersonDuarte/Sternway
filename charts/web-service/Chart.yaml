@@ -1,0 +1,5 @@
+apiVersion: v2
+name: web-service
+description: One web application with its address
+version: 0.1.0
+type: application
