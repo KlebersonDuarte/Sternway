@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["image", "url", "host", "every", "bookEvery"],
+  "properties": {
+    "global": { "type": "object" },
+    "image": { "type": "string", "pattern": "^sternway:[a-f0-9]{12}$" },
+    "url": { "type": "string", "pattern": "^http://" },
+    "host": { "type": "string", "pattern": "^[a-z0-9-]+\\.localhost$" },
+    "every": { "type": "string", "pattern": "^[1-9][0-9]*(ms|s)$" },
+    "bookEvery": { "type": "integer", "minimum": 1 },
+    "resources": { "type": "object" }
+  }
+}

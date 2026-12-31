@@ -18,6 +18,7 @@ RUN curl -fsSL -o /tmp/helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-lin
 COPY --from=terraform /bin/terraform /usr/local/bin/terraform
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 WORKDIR /work
 ENTRYPOINT ["/work/toolbox/platform.sh"]
 

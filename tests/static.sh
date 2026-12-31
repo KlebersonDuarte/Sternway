@@ -11,12 +11,18 @@ for chart in charts/gitea infra/bootstrap/root-application; do
   helm lint --strict "$chart" >/dev/null
   helm template check "$chart" --namespace check | kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.37.0
 done
+echo "image: sternway:000000000000" >/tmp/images.yaml
 for application in platform/applications/*.yaml; do
-  values=$(yq '.spec.source.helm.valueFiles[0] // ""' "$application")
-  [ -n "$values" ] || continue
+  mapfile -t files < <(yq '.spec.source.helm.valueFiles[]' "$application")
+  [ "${#files[@]}" -gt 0 ] || continue
+  values=()
+  for file in "${files[@]}"; do
+    [ "$file" != /platform/images.yaml ] || file=/../tmp/images.yaml
+    values+=(--values ".$file")
+  done
   chart=$(yq .spec.source.path "$application")
-  helm lint --strict "$chart" --values ".$values" >/dev/null
-  helm template "$(yq .metadata.name "$application")" "$chart" --namespace check --values ".$values" |
+  helm lint --strict "$chart" "${values[@]}" >/dev/null
+  helm template "$(yq .metadata.name "$application")" "$chart" --namespace check "${values[@]}" |
     kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.37.0
 done
 kubeconform -strict -summary -ignore-missing-schemas platform

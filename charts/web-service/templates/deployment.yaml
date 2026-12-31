@@ -18,6 +18,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: {{ .Release.Name }}
+        {{- include "web-service.version" . | nindent 8 }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false

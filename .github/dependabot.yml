@@ -5,7 +5,11 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: docker
-    directory: /toolbox
+    directories: [/, /toolbox]
+    schedule:
+      interval: weekly
+  - package-ecosystem: gomod
+    directory: /
     schedule:
       interval: weekly
   - package-ecosystem: terraform

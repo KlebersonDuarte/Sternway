@@ -40,6 +40,50 @@ api() {
     "http://$node:30080$1" "${@:2}" 2>/dev/null
 }
 
+prometheus() {
+  k get --raw "/api/v1/namespaces/observation/services/prometheus:9090/proxy/api/v1/query?query=$(jq -rn --arg query "$1" '$query | @uri')" |
+    jq -r '.data.result[0].value[1] // "none"'
+}
+
+copies_are_measured() {
+  [ "$(prometheus 'count(up{application="appointments", version!="", digest!=""} == 1)')" = "$(k -n appointments get deployment appointments -o jsonpath='{.spec.replicas}')" ]
+}
+
+requests_arrive() {
+  [ "$(prometheus 'sum(rate(http_requests_total{application="appointments"}[30s])) > bool 2')" = 1 ]
+}
+
+errors_of() {
+  prometheus "floor(sum(increase(http_requests_total{application=\"appointments\",version=\"$1\",status=~\"5..\"}[1m])) or vector(0))"
+}
+
+has_no_errors() { [ "$(errors_of "$1")" = 0 ]; }
+
+has_many_errors() { [ "$(errors_of "$1")" -ge 10 ]; }
+
+running_version() { k -n appointments get deployment appointments -o jsonpath='{.spec.template.metadata.labels.app\.kubernetes\.io/version}'; }
+
+start_broken_version() {
+  local image
+  image=$(k -n appointments get deployment appointments -o jsonpath='{.spec.template.spec.containers[0].image}')
+  sed "s|IMAGE|$image|" "$work/tests/broken-version.yaml" | k apply -f - >/dev/null
+  k -n appointments wait --for=condition=Ready pod/appointments-broken --timeout=120s >/dev/null
+}
+
+stop_broken_version() { k -n appointments delete pod appointments-broken --ignore-not-found >/dev/null; }
+
+dashboard_is_only_for_reading() {
+  local grafana="http://$node:30080" data='{"name":"other","type":"prometheus","url":"http://argocd-server.argocd","access":"proxy"}'
+  curl -fsS -H 'Host: grafana.localhost' "$grafana/api/dashboards/uid/versions" | jq -e '.dashboard.title == "Sternway"' >/dev/null &&
+    [[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: grafana.localhost' -H 'Content-Type: application/json' -d "$data" "$grafana/api/datasources")" == 40[13] ]]
+}
+
+grafana_runs_one_plugin() {
+  local plugins
+  plugins=$(k -n observation exec deploy/grafana -- ps -o args | grep -o '/gpx_[a-z_-]*' | sort -u)
+  [[ "$plugins" == /gpx_grafana-prometheus-datasource* && "$plugins" != *$'\n'* ]]
+}
+
 book_appointment() {
   local person day professional client
   person="verify-$(date +%s)-$RANDOM"
@@ -66,7 +110,7 @@ database_is_closed_to_others() {
 }
 
 verify() {
-  local appointment restarts
+  local appointment restarts version
   take_lock
   open_gitea
 
@@ -76,6 +120,20 @@ verify() {
   check 5 "Terraform state does not have the database password" secret_is_absent_from_state appointments appointments-database
   check 30 "The API answers at its address" address_answers appointments.localhost /readyz
   check 30 "Only the API reaches the database" database_is_closed_to_others
+
+  check 60 "Each copy is measured with its version" copies_are_measured
+  check 60 "Synthetic requests arrive" requests_arrive
+  check 30 "The dashboard is only for reading" dashboard_is_only_for_reading
+  check 30 "Grafana runs only the Prometheus plugin" grafana_runs_one_plugin
+
+  version=$(running_version)
+  check 120 "Version $version has no errors" has_no_errors "$version"
+  trap 'stop_broken_version; close_gitea' EXIT
+  start_broken_version
+  check 90 "The errors of a broken version are measured" has_many_errors broken
+  check 5 "None of them is in version $version" has_no_errors "$version"
+  stop_broken_version
+  trap close_gitea EXIT
 
   appointment=$(book_appointment) || fail "the API did not book an appointment."
   restarts=$(api_restarts)

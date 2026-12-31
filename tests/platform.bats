@@ -157,7 +157,7 @@ with_functions() {
 @test "a Git that does not answer stops the command with a reason" {
   with_functions '
     prepare_cluster() { :; }; forget_interrupted_installs() { :; }; terraform_apply() { :; }; open_gitea() { :; }
-    ensure_operator() { :; }; ensure_repository() { :; }; git() { return 128; }
+    ensure_operator() { :; }; ensure_repository() { :; }; load_sternway() { :; }; git() { return 128; }
     wait_for_applications() { echo waited; }
     up'
   [ "$status" -ne 0 ]
@@ -170,7 +170,7 @@ with_functions() {
     curl() { echo asked >>"$CALLS"; [ "$(grep -c asked "$CALLS")" -gt 2 ]; }
     wait_for_addresses'
   [ "$status" -eq 0 ]
-  [ "$(grep -c asked "$CALLS")" -eq 5 ]
+  [ "$(grep -c asked "$CALLS")" -eq 6 ]
 }
 
 with_git_server() {
@@ -179,6 +179,8 @@ with_git_server() {
   git init -q --bare -b main "$server"
   git config --global "url.$server.insteadOf" http://127.0.0.1:3000/operator/platform.git
   mkdir -p "$STERNWAY_WORK/platform" "$STERNWAY_WORK/charts" "$STERNWAY_WORK/environments/local"
+  mkdir -p "$STERNWAY_WORK/cmd" "$STERNWAY_WORK/internal"
+  touch "$STERNWAY_WORK/Dockerfile" "$STERNWAY_WORK/go.mod" "$STERNWAY_WORK/cmd/main.go"
   echo first >"$STERNWAY_WORK/platform/file"
   echo first >"$STERNWAY_WORK/charts/file"
   printf 'image: example.com/shop:1.0.0@sha256:%064d\nreplicas: 2\n' 1 >"$STERNWAY_WORK/environments/local/shop.yaml"
@@ -205,6 +207,28 @@ publish() {
   [ "$(in_git platform/file)" = second ]
   [[ "$(in_git environments/local/shop.yaml)" == "image: example.com/shop:1.1.0@"*"replicas: 2" ]]
   [ "$(in_git environments/local/new.yaml)" = "image: other" ]
+}
+
+@test "a change in the code changes the image of sternway in Git" {
+  with_git_server
+  with_functions 'push_platform initial'
+  before=$(in_git platform/images.yaml)
+  [[ "$before" =~ ^image:\ sternway:[a-f0-9]{12}$ ]]
+  echo 'package main' >"$STERNWAY_WORK/cmd/main.go"
+  with_functions 'push_platform update'
+  [ "$(in_git platform/images.yaml)" != "$before" ]
+}
+
+@test "the image of sternway is built only when the cluster does not have it" {
+  mkdir -p "$STERNWAY_WORK/cmd" "$STERNWAY_WORK/internal"
+  touch "$STERNWAY_WORK/Dockerfile" "$STERNWAY_WORK/go.mod"
+  with_functions 'docker() { echo "docker $*" >>"$CALLS"; }; load_sternway'
+  [ "$status" -eq 0 ]
+  [ "$(grep -c "docker build" "$CALLS")" -eq 0 ]
+  with_functions 'docker() { echo "docker $*" >>"$CALLS"; [ "$1" != exec ]; }; kind() { return 1; }; load_sternway'
+  [ "$status" -eq 1 ]
+  grep -q "docker build" "$CALLS"
+  [[ "$output" == *"did not enter the cluster"* ]]
 }
 
 @test "an update without changes makes no commit" {

@@ -7,6 +7,7 @@ services:
       target: platform
     image: sternway-toolbox
     pull_policy: build
+    init: true
     environment:
       KIND_EXPERIMENTAL_DOCKER_NETWORK: sternway
     networks: [sternway]

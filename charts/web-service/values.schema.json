@@ -5,7 +5,7 @@
   "required": ["image", "host", "replicas", "port", "probes"],
   "properties": {
     "global": { "type": "object" },
-    "image": { "type": "string", "pattern": "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+:[A-Za-z0-9._-]+@sha256:[a-f0-9]{64}$" },
+    "image": { "type": "string", "pattern": "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+:[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?@sha256:[a-f0-9]{64}$" },
     "host": { "type": "string", "pattern": "^[a-z0-9-]+\\.localhost$" },
     "replicas": { "type": "integer", "minimum": 1, "maximum": 5 },
     "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
