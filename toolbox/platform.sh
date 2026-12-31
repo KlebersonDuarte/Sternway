@@ -133,6 +133,7 @@ prepare_cluster() {
       docker start "$node" >/dev/null
       ;;
   esac
+  docker update --restart=no "$node" >/dev/null
   wait_for_api
 }
 

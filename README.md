@@ -28,7 +28,7 @@ docker compose run --rm platform password git
 
 | Command | Does |
 |---|---|
-| `up` | Creates what is missing or turns on what is stopped. Safe to repeat |
+| `up` | Creates what is missing or turns on what is stopped. Safe to repeat or interrupt |
 | `stop` | Turns off and keeps the data |
 | `down` | Removes the cluster, its data and its state |
 | `status` | Applications, memory and addresses |
@@ -66,7 +66,7 @@ flowchart LR
 docker compose run --rm checks
 ```
 
-Shell, Terraform, charts, manifests and every refusal of the command, with a false Docker. CI also creates the whole platform from zero, creates it again to prove that nothing changes, and runs `verify`.
+Shell, Terraform, charts, manifests and every refusal of the command, with a false Docker. CI also creates the whole platform from zero, creates it again to prove that nothing changes, and runs `verify`. Another job stops the command in the middle, removes the cluster from outside and turns it off, and `up` has to recover each time ([`tests/interruptions.sh`](tests/interruptions.sh)).
 
 ## Versions
 

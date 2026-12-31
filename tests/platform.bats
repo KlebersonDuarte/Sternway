@@ -123,6 +123,12 @@ with_state() { echo '{"resources":[{}]}' >"$STERNWAY_STATE/cluster.tfstate"; }
   nothing_was_changed
 }
 
+@test "the cluster does not turn on by itself with the computer" {
+  with_state
+  FAKE_STATUS=exited platform up
+  grep -q '^docker update --restart=no sternway-control-plane$' "$CALLS"
+}
+
 @test "down with nothing created finishes without error" {
   platform down
   [ "$status" -eq 0 ]
