@@ -31,7 +31,9 @@ Usage: docker compose run --rm platform <command>
   down               remove the cluster, its data and its state
   stop               turn the cluster off and keep the data
   status             applications, addresses and memory
-  sync               send platform/ to the Git server of the cluster
+  publish <application> <image>
+                     change the version of an application in Git
+  sync               send platform/ and charts/ to the Git server of the cluster
   verify             check the platform in the real cluster
   password git       show the password of the user "operator"
   password argocd    show the password of the user "admin"
@@ -175,21 +177,31 @@ ensure_repository() {
   gitea_curl -X POST -H 'Content-Type: application/json' -d '{"name":"platform"}' "$gitea_api/user/repos" >/dev/null
 }
 
-repository_is_empty() { gitea_curl "$gitea_api/repos/$repository" | jq -r .empty; }
+commit_and_push() {
+  git -C "$1" -c user.name=operator -c user.email=operator@sternway.invalid commit -qm "$2"
+  git -C "$1" push -q origin HEAD:main
+}
+
+add_missing_environments() {
+  local copy=$1 file
+  while read -r file; do
+    [ -e "$copy/$file" ] || install -Dm644 "$work/$file" "$copy/$file"
+  done < <(cd "$work" && find environments -type f)
+}
 
 push_platform() {
   local message=$1 copy
   copy=$(mktemp -d)
-  git clone -q "http://127.0.0.1:3000/$repository.git" "$copy" 2>/dev/null
-  rm -rf "$copy/platform"
-  cp -r "$work/platform" "$copy/platform"
+  git clone -q "http://127.0.0.1:3000/$repository.git" "$copy" 2>/dev/null || fail "the Git server of the cluster refused the copy of $repository."
+  rm -rf "$copy/platform" "$copy/charts"
+  cp -r "$work/platform" "$work/charts" "$copy/"
+  add_missing_environments "$copy"
   git -C "$copy" add -A
   if git -C "$copy" diff --cached --quiet; then
     say "Git already has this content"
     return
   fi
-  git -C "$copy" -c user.name=operator -c user.email=operator@sternway.invalid commit -qm "$message"
-  git -C "$copy" push -q origin HEAD:main
+  commit_and_push "$copy" "$message"
   k -n argocd annotate application root argocd.argoproj.io/refresh=normal --overwrite >/dev/null
 }
 
@@ -215,14 +227,13 @@ address_answers() { curl -fsS -o /dev/null -H "Host: $1" "http://$node:30080$2" 
 
 wait_for_addresses() {
   local deadline=$((SECONDS + 300))
-  until address_answers argocd.localhost /healthz && address_answers git.localhost /api/healthz; do
+  until address_answers argocd.localhost /healthz && address_answers git.localhost /api/healthz && address_answers appointments.localhost /readyz; do
     [ "$SECONDS" -lt "$deadline" ] || fail "Argo CD says that everything is ready, but the addresses do not answer."
     sleep 2
   done
 }
 
 up() {
-  local empty
   take_lock
   prepare_cluster
   forget_interrupted_installs
@@ -231,11 +242,8 @@ up() {
   open_gitea
   ensure_operator
   ensure_repository
-  empty=$(repository_is_empty)
-  if [ "$empty" = true ]; then
-    say "Sending the initial content to Git"
-    push_platform "chore: initial content of the platform"
-  fi
+  say "Sending the platform to Git"
+  push_platform "chore: update the platform"
   wait_for_applications
   wait_for_addresses
   status
@@ -263,6 +271,7 @@ status() {
   require_running
   k -n argocd get applications -o custom-columns='APPLICATION:.metadata.name,GIT:.status.sync.status,HEALTH:.status.health.status'
   printf '\nMemory: %s\n\n' "$(docker stats --no-stream --format '{{.MemUsage}}' "$node")"
+  printf 'API      http://appointments.localhost:4200/docs\n'
   printf 'Argo CD  http://argocd.localhost:4200  user admin\n'
   printf 'Git      http://git.localhost:4200     user operator\n'
 }
@@ -272,6 +281,27 @@ sync() {
   take_lock
   open_gitea
   push_platform "${1:-chore: update the platform}"
+}
+
+publish() {
+  local application=${1:-} image=${2:-} copy file
+  [[ "$image" =~ ^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[a-f0-9]{64}$ ]] ||
+    fail "use: publish <application> <address:version@sha256:digest>"
+  require_running
+  take_lock
+  open_gitea
+  copy=$(mktemp -d)
+  git clone -q "http://127.0.0.1:3000/$repository.git" "$copy"
+  file="$copy/environments/local/$application.yaml"
+  grep -q '^image: ' "$file" 2>/dev/null || fail "the application $application does not have an image in environments/local."
+  sed -i "s|^image: .*|image: $image|" "$file"
+  git -C "$copy" add -A
+  if git -C "$copy" diff --cached --quiet; then
+    say "This version is already in Git"
+    return
+  fi
+  commit_and_push "$copy" "deploy: $application ${image%@*}"
+  say "Published in Git: $application ${image%@*}"
 }
 
 password() {
@@ -289,7 +319,7 @@ main() {
   shift || true
   case "$command" in
     up | down | stop | status) "$command" ;;
-    sync | password) "$command" "$@" ;;
+    sync | publish | password) "$command" "$@" ;;
     kubectl)
       require_running
       k "$@"
