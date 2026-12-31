@@ -182,6 +182,21 @@ commit_and_push() {
   git -C "$1" push -q origin HEAD:main
 }
 
+sternway_image() {
+  (cd "$work" && find Dockerfile go.* cmd internal -type f -exec sha256sum {} + | LC_ALL=C sort -k 2) |
+    sha256sum | printf 'sternway:%s\n' "$(cut -c 1-12)"
+}
+
+load_sternway() {
+  local image
+  image=$(sternway_image)
+  docker exec "$node" crictl inspecti -q "docker.io/library/$image" >/dev/null 2>&1 && return
+  say "Building $image"
+  docker build --quiet --provenance=false --tag "$image" "$work" >/dev/null
+  kind load docker-image "$image" --name "$cluster" >/dev/null 2>&1 || fail "the image $image did not enter the cluster."
+  docker image rm "$image" >/dev/null
+}
+
 add_missing_environments() {
   local copy=$1 file
   while read -r file; do
@@ -195,6 +210,7 @@ push_platform() {
   git clone -q "http://127.0.0.1:3000/$repository.git" "$copy" 2>/dev/null || fail "the Git server of the cluster refused the copy of $repository."
   rm -rf "$copy/platform" "$copy/charts"
   cp -r "$work/platform" "$work/charts" "$copy/"
+  printf 'image: %s\n' "$(sternway_image)" >"$copy/platform/images.yaml"
   add_missing_environments "$copy"
   git -C "$copy" add -A
   if git -C "$copy" diff --cached --quiet; then
@@ -225,9 +241,16 @@ wait_for_applications() {
 
 address_answers() { curl -fsS -o /dev/null -H "Host: $1" "http://$node:30080$2" 2>/dev/null; }
 
+all_addresses_answer() {
+  address_answers argocd.localhost /healthz &&
+    address_answers git.localhost /api/healthz &&
+    address_answers appointments.localhost /readyz &&
+    address_answers grafana.localhost /api/health
+}
+
 wait_for_addresses() {
   local deadline=$((SECONDS + 300))
-  until address_answers argocd.localhost /healthz && address_answers git.localhost /api/healthz && address_answers appointments.localhost /readyz; do
+  until all_addresses_answer; do
     [ "$SECONDS" -lt "$deadline" ] || fail "Argo CD says that everything is ready, but the addresses do not answer."
     sleep 2
   done
@@ -242,6 +265,7 @@ up() {
   open_gitea
   ensure_operator
   ensure_repository
+  load_sternway
   say "Sending the platform to Git"
   push_platform "chore: update the platform"
   wait_for_applications
@@ -272,6 +296,7 @@ status() {
   k -n argocd get applications -o custom-columns='APPLICATION:.metadata.name,GIT:.status.sync.status,HEALTH:.status.health.status'
   printf '\nMemory: %s\n\n' "$(docker stats --no-stream --format '{{.MemUsage}}' "$node")"
   printf 'API      http://appointments.localhost:4200/docs\n'
+  printf 'Panel    http://grafana.localhost:4200/d/versions?kiosk\n'
   printf 'Argo CD  http://argocd.localhost:4200  user admin\n'
   printf 'Git      http://git.localhost:4200     user operator\n'
 }
@@ -280,12 +305,13 @@ sync() {
   require_running
   take_lock
   open_gitea
+  load_sternway
   push_platform "${1:-chore: update the platform}"
 }
 
 publish() {
   local application=${1:-} image=${2:-} copy file
-  [[ "$image" =~ ^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[a-f0-9]{64}$ ]] ||
+  [[ "$image" =~ ^[a-z0-9./_-]+:[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?@sha256:[a-f0-9]{64}$ ]] ||
     fail "use: publish <application> <address:version@sha256:digest>"
   require_running
   take_lock
