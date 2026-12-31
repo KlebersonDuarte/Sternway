@@ -4,7 +4,7 @@ A local deployment platform that publishes a version from Git, measures it with 
 
 *Sternway* is the movement of a ship backwards.
 
-> **Status:** a real API with PostgreSQL runs on the platform. A commit exchanges its version without losing requests, and the cluster always returns to what Git says. The controller that judges each version is not written yet, so for now a person undoes a bad one.
+> **Status:** a real API with PostgreSQL runs on the platform. A commit exchanges its version without losing requests, and the cluster always returns to what Git says. Synthetic requests arrive all the time, and a dashboard shows errors and response time by version. The controller that judges each version is not written yet, so for now a person undoes a bad one.
 
 ## Run it
 
@@ -17,6 +17,7 @@ docker compose run --rm platform up
 | Address | What it is | User |
 |---|---|---|
 | http://appointments.localhost:4200/docs | [appointments-api](https://github.com/KlebersonDuarte/appointments-api), the application being published | |
+| http://grafana.localhost:4200/d/versions?kiosk | Dashboard with the course of each version, only for reading | |
 | http://argocd.localhost:4200 | Argo CD | `admin` |
 | http://git.localhost:4200 | Git server that commands the cluster | `operator` |
 
@@ -48,6 +49,8 @@ flowchart LR
     ARGO -->|installs and corrects| GW[Traefik with Gateway API]
     ARGO -->|exchanges versions| API[appointments-api, two copies]
     GW --> API --> DB[(PostgreSQL)]
+    TRAFFIC[sternway traffic] -->|synthetic requests| GW
+    API -->|errors and time by version| PROM[(Prometheus)] --> GRAF[Grafana]
   end
   USER[Browser] -->|127.0.0.1:4200| GW
 ```
@@ -62,6 +65,12 @@ flowchart LR
 
 **A new version waits outside until it is ready.** The old copies keep answering while the new ones download, prepare the tables and pass the check. An image that does not exist never receives a request.
 
+**The version comes from the platform, not from the application.** The chart writes the tag and the beginning of the digest on each copy, and Prometheus adds them to every measurement. The application needs no code for it, and two images with the same tag stay apart.
+
+**Requests that never stop.** `sternway traffic`, in Go, enters by the same door as a person. It asks for free times, books, tries to take the same time twice and cancels, always with the same two invented people. When the API is slow it limits the requests that wait, and counts the ones it skipped.
+
+**Prometheus sees little.** Its permission is to list the copies in the declared namespaces. It has no public address, and only Grafana reaches it. Grafana has no users, so there is no password and nothing to change by hand.
+
 ## Before you run it
 
 - The container receives the Docker socket, which gives control over Docker. It is how kind creates a cluster. The commands act only on what is named `sternway`, and refuse to start beside another kind cluster.
@@ -74,11 +83,11 @@ flowchart LR
 docker compose run --rm checks
 ```
 
-Shell, Terraform, charts, manifests and every refusal of the command, with a false Docker. CI also creates the whole platform from zero, creates it again to prove that nothing changes, and runs `verify`, which books an appointment and restarts the database and the API. Then it exchanges versions while requests arrive and none can fail ([`tests/publication.sh`](tests/publication.sh)). Another job stops the command in the middle, removes the cluster from outside and turns it off, and `up` has to recover each time ([`tests/interruptions.sh`](tests/interruptions.sh)).
+Shell, Terraform, charts, manifests and every refusal of the command, with a false Docker. The Go tests run with `docker build --target tests -t sternway-tests . && docker run --rm sternway-tests`. CI also creates the whole platform from zero, creates it again to prove that nothing changes, and runs `verify`, which puts a broken version beside the good one to prove that their errors do not mix, books an appointment and restarts the database and the API. Then it exchanges versions while requests arrive and none can fail ([`tests/publication.sh`](tests/publication.sh)). Another job stops the command in the middle, removes the cluster from outside and turns it off, and `up` has to recover each time ([`tests/interruptions.sh`](tests/interruptions.sh)).
 
 ## Versions
 
-Kubernetes 1.37 in kind 0.33 · Argo CD 3.6 · Terraform 1.17 · Helm 4.3 · Traefik 3.8 with Gateway API 1.7 · Gitea 29 · PostgreSQL 16. Images are fixed by digest.
+Kubernetes 1.37 in kind 0.33 · Argo CD 3.6 · Terraform 1.17 · Helm 4.3 · Traefik 3.8 with Gateway API 1.7 · Gitea 29 · PostgreSQL 16 · Prometheus 3.17 · Grafana 13.4 · Go 1.27. Images are fixed by digest.
 
 ## License
 
