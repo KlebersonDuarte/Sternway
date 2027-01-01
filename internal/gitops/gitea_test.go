@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -20,6 +21,7 @@ type commit struct{ message, content string }
 
 // falseGitea answers like Gitea 29 did in the same situations.
 type falseGitea struct {
+	sync.Mutex
 	token       string
 	commits     []commit
 	canWrite    bool
@@ -34,6 +36,8 @@ func (g *falseGitea) content() string { return g.commits[len(g.commits)-1].conte
 func (g *falseGitea) sha() string { return fmt.Sprintf("blob-%d-%x", len(g.content()), g.content()) }
 
 func (g *falseGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.Lock()
+	defer g.Unlock()
 	refuse := func(status int, message string) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
@@ -189,7 +193,9 @@ func TestACommitWithALostAnswerIsNotRepeated(t *testing.T) {
 	if _, err := client.Return(context.Background(), change); err == nil || errors.Is(err, ErrRefused) {
 		t.Fatal(err)
 	}
+	server.Lock()
 	server.commits = append(server.commits, commit{"feat: more copies\n", server.content() + "replicas: 3\n"})
+	server.Unlock()
 	made, err := client.Return(context.Background(), change)
 	if err != nil || made != "commit-1" || server.writes != 1 {
 		t.Fatal(made, err, server.writes)
