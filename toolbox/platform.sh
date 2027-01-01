@@ -222,6 +222,10 @@ ensure_robot() {
     jq -jre .sha1 | k -n sternway create secret generic sternway-git --from-file=token=/dev/stdin >/dev/null
 }
 
+copy_repository() {
+  git clone -q "http://127.0.0.1:3000/$repository.git" "$1" 2>/dev/null || fail "the Git server of the cluster refused the copy of $repository."
+}
+
 commit_and_push() {
   git -C "$1" -c user.name=operator -c user.email=operator@sternway.invalid commit -qm "$2" &&
     git -C "$1" push -q origin HEAD:main 2>/dev/null
@@ -268,7 +272,7 @@ update_environments() {
 push_platform() {
   local message=$1 copy
   copy=$(mktemp -d)
-  git clone -q "http://127.0.0.1:3000/$repository.git" "$copy" 2>/dev/null || fail "the Git server of the cluster refused the copy of $repository."
+  copy_repository "$copy"
   rm -rf "$copy/platform" "$copy/charts"
   cp -r "$work/platform" "$work/charts" "$copy/"
   printf 'image: %s\n' "$(sternway_image)" >"$copy/platform/images.yaml"
@@ -381,7 +385,7 @@ require_exact_image() {
 change_in_git() {
   local file=$1 change=$2 message=$3 copy
   copy=$(mktemp -d)
-  git clone -q "http://127.0.0.1:3000/$repository.git" "$copy"
+  copy_repository "$copy"
   sed -i "$change" "$copy/$file"
   git -C "$copy" add -A
   if git -C "$copy" diff --cached --quiet; then
@@ -394,7 +398,7 @@ change_in_git() {
 change_image_in_git() {
   local application=$1 image=$2 irreversible=${3:-false} copy file
   copy=$(mktemp -d)
-  git clone -q "http://127.0.0.1:3000/$repository.git" "$copy"
+  copy_repository "$copy"
   file="$copy/environments/local/$application.yaml"
   grep -q '^image: ' "$file" 2>/dev/null || fail "the application $application does not have an image in environments/local."
   set_image "$file" "$image" "$irreversible"
