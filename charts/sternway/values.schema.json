@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": ["image", "namespaces", "prometheus"],
+  "required": ["image", "namespaces", "prometheus", "git"],
   "properties": {
     "global": { "type": "object" },
     "image": { "type": "string", "pattern": "^sternway:[a-f0-9]{12}$" },
@@ -19,6 +19,16 @@
       "properties": {
         "url": { "type": "string", "pattern": "^http://" },
         "namespace": { "type": "string" }
+      }
+    },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "repository", "tokenSecret"],
+      "properties": {
+        "url": { "type": "string", "pattern": "^http://" },
+        "repository": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
+        "tokenSecret": { "type": "string", "minLength": 1 }
       }
     },
     "resources": { "type": "object" }

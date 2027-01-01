@@ -10,5 +10,7 @@ secretEnv:
 prepareCommand: [python, -m, app.create_tables]
 release:
   dependsOn: [appointments-database]
+  rollback:
+    file: environments/local/appointments.yaml
   measurements:
     duration: http_request_duration_highr_seconds_bucket

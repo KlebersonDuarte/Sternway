@@ -20,11 +20,15 @@ import (
 
 	"github.com/KlebersonDuarte/Sternway/api/v1alpha1"
 	"github.com/KlebersonDuarte/Sternway/internal/evidence"
+	"github.com/KlebersonDuarte/Sternway/internal/gitops"
 )
 
 type Config struct {
 	Namespaces []string
 	Prometheus string
+	Git        string
+	Repository string
+	TokenFile  string
 }
 
 func Run(ctx context.Context, config Config, logger *slog.Logger) error {
@@ -33,6 +37,11 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		return errors.New("at least one namespace is necessary")
 	}
 	source, err := evidence.NewPrometheus(config.Prometheus, 5*time.Second)
+	if err != nil {
+		return err
+	}
+
+	repository, err := gitops.NewGitea(config.Git, config.Repository, config.TokenFile, 10*time.Second)
 	if err != nil {
 		return err
 	}
@@ -66,7 +75,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if err := (&Releases{Client: manager.GetClient(), Evidence: source, Now: time.Now}).SetupWithManager(manager); err != nil {
+	if err := (&Releases{Client: manager.GetClient(), Evidence: source, Git: repository, Now: time.Now}).SetupWithManager(manager); err != nil {
 		return err
 	}
 	if err := metrics.Registry.Register(&Metrics{Reader: manager.GetAPIReader(), Namespaces: config.Namespaces}); err != nil {

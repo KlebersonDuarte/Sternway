@@ -4,6 +4,10 @@ metadata:
   name: {{ .Release.Name }}
   labels:
     app.kubernetes.io/name: {{ .Release.Name }}
+  {{- if .Values.irreversible }}
+  annotations:
+    sternway.internal/irreversible: "true"
+  {{- end }}
 spec:
   replicas: {{ .Values.replicas }}
   revisionHistoryLimit: 3
