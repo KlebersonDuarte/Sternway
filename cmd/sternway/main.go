@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/KlebersonDuarte/sternway/internal/controller"
-	"github.com/KlebersonDuarte/sternway/internal/traffic"
+	"github.com/KlebersonDuarte/Sternway/internal/controller"
+	"github.com/KlebersonDuarte/Sternway/internal/traffic"
 )
 
 const usage = `Usage:

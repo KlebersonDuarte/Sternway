@@ -11,8 +11,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/KlebersonDuarte/sternway/api/v1alpha1"
-	"github.com/KlebersonDuarte/sternway/internal/gitops"
+	"github.com/KlebersonDuarte/Sternway/api/v1alpha1"
+	"github.com/KlebersonDuarte/Sternway/internal/gitops"
 )
 
 const apiFile = "environments/local/api.yaml"

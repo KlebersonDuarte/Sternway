@@ -1,4 +1,4 @@
-module github.com/KlebersonDuarte/sternway
+module github.com/KlebersonDuarte/Sternway
 
 go 1.27.5
 

@@ -21,10 +21,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	"github.com/KlebersonDuarte/sternway/api/v1alpha1"
-	"github.com/KlebersonDuarte/sternway/internal/evidence"
-	"github.com/KlebersonDuarte/sternway/internal/gitops"
-	"github.com/KlebersonDuarte/sternway/internal/verdict"
+	"github.com/KlebersonDuarte/Sternway/api/v1alpha1"
+	"github.com/KlebersonDuarte/Sternway/internal/evidence"
+	"github.com/KlebersonDuarte/Sternway/internal/gitops"
+	"github.com/KlebersonDuarte/Sternway/internal/verdict"
 )
 
 const (

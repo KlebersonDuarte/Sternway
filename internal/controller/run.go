@@ -18,8 +18,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	"github.com/KlebersonDuarte/sternway/api/v1alpha1"
-	"github.com/KlebersonDuarte/sternway/internal/evidence"
+	"github.com/KlebersonDuarte/Sternway/api/v1alpha1"
+	"github.com/KlebersonDuarte/Sternway/internal/evidence"
 )
 
 type Config struct {

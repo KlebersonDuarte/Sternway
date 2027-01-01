@@ -8,7 +8,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	"github.com/KlebersonDuarte/sternway/api/v1alpha1"
+	"github.com/KlebersonDuarte/Sternway/api/v1alpha1"
 )
 
 var checkStarted = prometheus.NewDesc("sternway_release_check_started_seconds",

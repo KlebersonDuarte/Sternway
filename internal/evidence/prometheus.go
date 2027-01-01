@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/KlebersonDuarte/sternway/internal/verdict"
+	"github.com/KlebersonDuarte/Sternway/internal/verdict"
 )
 
 const (
