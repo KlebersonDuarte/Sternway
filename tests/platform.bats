@@ -179,7 +179,7 @@ with_git_server() {
   git init -q --bare -b main "$server"
   git config --global "url.$server.insteadOf" http://127.0.0.1:3000/operator/platform.git
   mkdir -p "$STERNWAY_WORK/platform" "$STERNWAY_WORK/charts" "$STERNWAY_WORK/environments/local"
-  mkdir -p "$STERNWAY_WORK/cmd" "$STERNWAY_WORK/internal"
+  mkdir -p "$STERNWAY_WORK/api" "$STERNWAY_WORK/cmd" "$STERNWAY_WORK/internal"
   touch "$STERNWAY_WORK/Dockerfile" "$STERNWAY_WORK/go.mod" "$STERNWAY_WORK/cmd/main.go"
   echo first >"$STERNWAY_WORK/platform/file"
   echo first >"$STERNWAY_WORK/charts/file"
@@ -201,11 +201,12 @@ publish() {
 
   echo second >"$STERNWAY_WORK/platform/file"
   echo 'image: other' >"$STERNWAY_WORK/environments/local/new.yaml"
+  echo 'replicas: 3' >>"$STERNWAY_WORK/environments/local/shop.yaml"
   with_functions 'push_platform update'
 
   [ "$status" -eq 0 ]
   [ "$(in_git platform/file)" = second ]
-  [[ "$(in_git environments/local/shop.yaml)" == "image: example.com/shop:1.1.0@"*"replicas: 2" ]]
+  [[ "$(in_git environments/local/shop.yaml)" == "image: example.com/shop:1.1.0@"*"replicas: 3" ]]
   [ "$(in_git environments/local/new.yaml)" = "image: other" ]
 }
 
@@ -220,7 +221,7 @@ publish() {
 }
 
 @test "the image of sternway is built only when the cluster does not have it" {
-  mkdir -p "$STERNWAY_WORK/cmd" "$STERNWAY_WORK/internal"
+  mkdir -p "$STERNWAY_WORK/api" "$STERNWAY_WORK/cmd" "$STERNWAY_WORK/internal"
   touch "$STERNWAY_WORK/Dockerfile" "$STERNWAY_WORK/go.mod"
   with_functions 'docker() { echo "docker $*" >>"$CALLS"; }; load_sternway'
   [ "$status" -eq 0 ]
@@ -254,4 +255,22 @@ publish() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"missing does not have an image"* ]]
   [ "$(git -C "$server" rev-list --count main)" -eq 1 ]
+}
+
+@test "only a held version is checked again" {
+  checks='{"items":[
+    {"metadata":{"namespace":"shops","name":"shop-1"},"spec":{"deployment":"shop","startedAt":"2027-01-01T10:00:00Z"},"status":{"verdict":"Held"}},
+    {"metadata":{"namespace":"shops","name":"shop-2"},"spec":{"deployment":"shop","startedAt":"2027-01-01T11:00:00Z"},"status":{"verdict":"VERDICT"}}]}'
+  functions='require_running() { :; }; k() { echo "k $*" >>"$CALLS"; [ "$1" != get ] || echo "$FAKE_CHECKS"; }'
+  FAKE_CHECKS=${checks/VERDICT/Held} with_functions "$functions; recheck shop"
+  [ "$status" -eq 0 ]
+  grep -q "k -n shops delete releasecheck shop-2" "$CALLS"
+  : >"$CALLS"
+  for verdict in Passed Observing; do
+    FAKE_CHECKS=${checks/VERDICT/$verdict} with_functions "$functions; recheck shop"
+    [ "$status" -eq 1 ]
+  done
+  FAKE_CHECKS=$checks with_functions "$functions; recheck other"
+  [ "$status" -eq 1 ]
+  ! grep -q delete "$CALLS"
 }

@@ -20,6 +20,9 @@
   .page-dashboard section h2 {
     font-family: var(--chart); font-style: italic; font-size: 16px; color: var(--ink);
   }
+  .page-dashboard section [role="grid"] { --rdg-background-color: #fffdf7; --rdg-header-background-color: #fffdf7; background: none; }
+  .page-dashboard section [role="columnheader"] { background: #fffdf7; border-bottom: 1px solid var(--ink); }
+  .page-dashboard section [role="gridcell"] { background: none; }
   .page-dashboard section[data-testid="data-testid Panel header Track"] canvas {
     animation: course 1.8s cubic-bezier(0.45, 0.05, 0.2, 1) backwards;
   }

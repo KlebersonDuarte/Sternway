@@ -1,0 +1,17 @@
+{{- with .Values.release }}
+apiVersion: sternway.internal/v1alpha1
+kind: ReleasePolicy
+metadata:
+  name: {{ $.Release.Name }}
+spec:
+  deployment: {{ $.Release.Name }}
+  {{- with .dependsOn }}
+  dependsOn: {{ toJson . }}
+  {{- end }}
+  {{- with .limits }}
+  limits: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .measurements }}
+  measurements: {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

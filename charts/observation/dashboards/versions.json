@@ -426,6 +426,257 @@
       }
     },
     {
+      "id": 10,
+      "type": "table",
+      "title": "Logbook",
+      "description": "The last versions and the verdict of each one. The numbers behind it are in: platform kubectl get releasechecks -A -o wide",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(6, max by (check, version, digest, verdict, reason) (1000 * sternway_release_check_started_seconds{app=\"$application\"}))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto",
+              "wrapText": true
+            },
+            "minWidth": 90
+          },
+          "noValue": "No version was checked yet"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Started"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocal"
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Version"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Verdict"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 110
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Observing": {
+                        "text": "Observing",
+                        "color": "#47788A",
+                        "index": 0
+                      },
+                      "Passed": {
+                        "text": "Passed",
+                        "color": "#2C7892",
+                        "index": 1
+                      },
+                      "Rejected": {
+                        "text": "Rejected",
+                        "color": "#A8246B",
+                        "index": 2
+                      },
+                      "Held": {
+                        "text": "Held",
+                        "color": "#8A6318",
+                        "index": 3
+                      },
+                      "Superseded": {
+                        "text": "Superseded",
+                        "color": "#66727A",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Reason"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 200
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "WaitingForCopies": {
+                        "text": "Waiting for the copies",
+                        "index": 0
+                      },
+                      "Measuring": {
+                        "text": "Measuring",
+                        "index": 1
+                      },
+                      "Healthy": {
+                        "text": "Healthy",
+                        "index": 2
+                      },
+                      "TooManyErrors": {
+                        "text": "Too many errors",
+                        "index": 3
+                      },
+                      "TooSlow": {
+                        "text": "Too slow",
+                        "index": 4
+                      },
+                      "CopiesRestart": {
+                        "text": "The copies restart",
+                        "index": 5
+                      },
+                      "CopiesNotReady": {
+                        "text": "Never became ready",
+                        "index": 6
+                      },
+                      "ImageNotDownloaded": {
+                        "text": "Image not found",
+                        "index": 7
+                      },
+                      "NotStable": {
+                        "text": "Ready and not ready, again and again",
+                        "index": 8
+                      },
+                      "NoRoom": {
+                        "text": "No room in the cluster",
+                        "index": 9
+                      },
+                      "DependencyUnavailable": {
+                        "text": "A dependency is unavailable",
+                        "index": 10
+                      },
+                      "NoEvidence": {
+                        "text": "No numbers from Prometheus",
+                        "index": 11
+                      },
+                      "NotEnoughRequests": {
+                        "text": "Too few requests",
+                        "index": 12
+                      },
+                      "ExistedBefore": {
+                        "text": "The problem existed before",
+                        "index": 13
+                      },
+                      "NewerVersion": {
+                        "text": "A newer version arrived",
+                        "index": 14
+                      },
+                      "ApplicationRemoved": {
+                        "text": "The application was removed",
+                        "index": 15
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "md",
+        "sortBy": [
+          {
+            "displayName": "Started",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "check": true
+            },
+            "indexByName": {
+              "version": 0,
+              "verdict": 1,
+              "reason": 2,
+              "Value": 3,
+              "digest": 4
+            },
+            "renameByName": {
+              "Value": "Started",
+              "version": "Version",
+              "digest": "Digest",
+              "verdict": "Verdict",
+              "reason": "Reason"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": 7,
       "type": "timeseries",
       "title": "Errors by version",
@@ -436,7 +687,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 22,
         "w": 12,
         "h": 9
       },
@@ -552,7 +803,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 14,
+        "y": 22,
         "w": 12,
         "h": 9
       },
@@ -668,7 +919,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 31,
         "w": 24,
         "h": 6
       },

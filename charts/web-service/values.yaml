@@ -6,6 +6,7 @@ metricsPort: null
 env: {}
 secretEnv: {}
 prepareCommand: []
+release: null
 probes:
   alive: /livez
   ready: /readyz

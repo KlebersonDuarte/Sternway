@@ -37,6 +37,10 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: test -z "$(gofmt -l .)"
+      - name: The generated files are current
+        run: |
+          go generate ./...
+          git diff --exit-code
       - run: go vet ./...
       - run: go test -race -count=3 ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
@@ -85,3 +89,21 @@ jobs:
       - name: Remove
         if: always()
         run: docker compose run --rm platform down
+
+  verdicts:
+    name: Verdicts of good and bad versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose run --rm platform up
+      - run: docker compose run --rm platform verify verdicts
+      - name: Show the checks on failure
+        if: failure()
+        run: |
+          docker compose run --rm platform kubectl get releasechecks -A -o wide
+          docker compose run --rm platform kubectl get releasechecks -A -o yaml | tail -n 120
+          docker compose run --rm platform kubectl -n sternway logs deployment/sternway --tail 60
+          docker compose run --rm platform kubectl get pods -A

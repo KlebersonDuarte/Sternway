@@ -159,5 +159,13 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: grafana
+        {{- range .Values.readers }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ . }}
+        {{- end }}
       ports:
         - port: http

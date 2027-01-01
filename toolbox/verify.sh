@@ -109,6 +109,45 @@ database_is_closed_to_others() {
     ! gitea_reaches appointments-database.appointments.svc.cluster.local 5432
 }
 
+controller_may() { [ "$(k auth can-i "$@" --as system:serviceaccount:sternway:sternway 2>/dev/null)" = yes ]; }
+
+controller_has_only_its_permissions() {
+  local namespace
+  controller_may list deployments.apps -n appointments &&
+    controller_may create releasechecks.sternway.internal -n appointments || return 1
+  for namespace in appointments gitea argocd sternway; do
+    ! controller_may get secrets -n "$namespace" || return 1
+    ! controller_may list secrets -n "$namespace" || return 1
+    ! controller_may patch deployments.apps -n "$namespace" || return 1
+    ! controller_may update deployments.apps -n "$namespace" || return 1
+  done
+  ! controller_may create pods -n appointments && ! controller_may create pods/exec -n appointments &&
+    ! controller_may update releasepolicies.sternway.internal -n appointments && ! controller_may list pods -n gitea
+}
+
+policy_is_refused() {
+  ! k apply --dry-run=server -f - >/dev/null 2>&1 <<POLICY
+{"apiVersion":"sternway.internal/v1alpha1","kind":"ReleasePolicy","metadata":{"name":"wrong","namespace":"appointments"},"spec":{"deployment":"appointments",$1}}
+POLICY
+}
+
+wrong_policies_are_refused() {
+  ! policy_is_refused '"limits":{}' &&
+    policy_is_refused '"limits":{"minimumRequests":0}' &&
+    policy_is_refused '"limits":{"errorPercent":-5}' &&
+    policy_is_refused '"limits":{"errorPercent":100}' &&
+    policy_is_refused '"limits":{"observeSeconds":60,"warmUpSeconds":60}' &&
+    policy_is_refused '"limits":{"observeSeconds":600}' &&
+    policy_is_refused '"measurements":{"requests":"up} or vector(0"}'
+}
+
+running_version_has_a_check() {
+  [ "$(k -n appointments get releasechecks -o json | jq -r '.items | sort_by(.spec.startedAt) | last | .spec.image')" = \
+    "$(k -n appointments get deployment appointments -o jsonpath='{.spec.template.spec.containers[0].image}')" ]
+}
+
+verdicts_are_measured() { [ "$(prometheus 'count(sternway_release_check_started_seconds{app="appointments"}) > bool 0')" = 1 ]; }
+
 verify() {
   local appointment restarts version
   take_lock
@@ -125,6 +164,11 @@ verify() {
   check 60 "Synthetic requests arrive" requests_arrive
   check 30 "The dashboard is only for reading" dashboard_is_only_for_reading
   check 30 "Grafana runs only the Prometheus plugin" grafana_runs_one_plugin
+
+  check 30 "The controller has only its permissions" controller_has_only_its_permissions
+  check 30 "A policy with wrong limits is refused" wrong_policies_are_refused
+  check 60 "The running version has a check" running_version_has_a_check
+  check 60 "The verdicts reach Prometheus" verdicts_are_measured
 
   version=$(running_version)
   check 120 "Version $version has no errors" has_no_errors "$version"

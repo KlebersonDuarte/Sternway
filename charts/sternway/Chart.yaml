@@ -1,0 +1,5 @@
+apiVersion: v2
+name: sternway
+description: Controller that gives a verdict to each new version
+version: 0.1.0
+type: application

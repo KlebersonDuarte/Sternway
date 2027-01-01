@@ -69,7 +69,7 @@ database() { run helm template shop-database "$charts/postgres" --values "$envir
   run helm template observation "$charts/observation" --namespace observation --values "$environment/observation.yaml"
   [ "$status" -eq 0 ]
   [[ "$output" != *ClusterRole* ]]
-  [ "$(grep -c '^kind: Role$' <<<"$output")" -eq 1 ]
+  [ "$(grep -A3 '^kind: Role$' <<<"$output" | sed -n 's/^  namespace: //p' | tr '\n' ' ')" = "appointments sternway " ]
 }
 
 @test "the synthetic requests use only the image made from this code" {
@@ -86,4 +86,34 @@ database() { run helm template shop-database "$charts/postgres" --values "$envir
   [ "$status" -eq 0 ]
   yq 'select(.kind == "ConfigMap") | .data."versions.json" | select(.)' <<<"$output" |
     jq -e '.panels[0].options.content | contains("<strong>Sternway</strong>")'
+}
+
+controller() { run helm template sternway "$charts/sternway" --namespace sternway --set image=sternway:0123456789ab "$@"; }
+
+@test "the controller works only in the declared namespaces" {
+  controller --set 'namespaces={shop,bakery}'
+  [ "$status" -eq 0 ]
+  [[ "$output" != *ClusterRole* && "$output" != *secrets* ]]
+  [[ "$output" == *--namespaces=shop,bakery* ]]
+  [ "$(grep -cE '^  namespace: (shop|bakery)$' <<<"$output")" -eq 4 ]
+}
+
+@test "a controller without applications is refused" {
+  controller
+  [ "$status" -ne 0 ]
+}
+
+@test "an application without a policy has no verdict" {
+  service --set release=null
+  [ "$status" -eq 0 ]
+  [[ "$output" != *ReleasePolicy* ]]
+  service
+  [[ "$output" == *"kind: ReleasePolicy"* ]]
+}
+
+@test "Argo CD never gives up on an application" {
+  for file in "$BATS_TEST_DIRNAME"/../platform/applications/*.yaml; do
+    [ "$(yq '.spec.syncPolicy.retry.limit' "$file")" = -1 ]
+    [ "$(yq '.spec.syncPolicy.retry.refresh' "$file")" = true ]
+  done
 }

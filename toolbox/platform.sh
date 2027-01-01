@@ -33,8 +33,11 @@ Usage: docker compose run --rm platform <command>
   status             applications, addresses and memory
   publish <application> <image>
                      change the version of an application in Git
+  recheck <application>
+                     check again a version that was held
   sync               send platform/ and charts/ to the Git server of the cluster
   verify             check the platform in the real cluster
+  verify verdicts    publish good and bad versions and check each verdict
   password git       show the password of the user "operator"
   password argocd    show the password of the user "admin"
   kubectl <args>     run kubectl in this cluster only
@@ -183,7 +186,7 @@ commit_and_push() {
 }
 
 sternway_image() {
-  (cd "$work" && find Dockerfile go.* cmd internal -type f -exec sha256sum {} + | LC_ALL=C sort -k 2) |
+  (cd "$work" && find Dockerfile go.* api cmd internal -type f -exec sha256sum {} + | LC_ALL=C sort -k 2) |
     sha256sum | printf 'sternway:%s\n' "$(cut -c 1-12)"
 }
 
@@ -197,10 +200,12 @@ load_sternway() {
   docker image rm "$image" >/dev/null
 }
 
-add_missing_environments() {
-  local copy=$1 file
+update_environments() {
+  local copy=$1 file published
   while read -r file; do
-    [ -e "$copy/$file" ] || install -Dm644 "$work/$file" "$copy/$file"
+    published=$(sed -n 's/^image: //p' "$copy/$file" 2>/dev/null || true)
+    install -Dm644 "$work/$file" "$copy/$file"
+    [ -z "$published" ] || sed -i "s|^image: .*|image: $published|" "$copy/$file"
   done < <(cd "$work" && find environments -type f)
 }
 
@@ -211,7 +216,7 @@ push_platform() {
   rm -rf "$copy/platform" "$copy/charts"
   cp -r "$work/platform" "$work/charts" "$copy/"
   printf 'image: %s\n' "$(sternway_image)" >"$copy/platform/images.yaml"
-  add_missing_environments "$copy"
+  update_environments "$copy"
   git -C "$copy" add -A
   if git -C "$copy" diff --cached --quiet; then
     say "Git already has this content"
@@ -294,6 +299,8 @@ require_running() {
 status() {
   require_running
   k -n argocd get applications -o custom-columns='APPLICATION:.metadata.name,GIT:.status.sync.status,HEALTH:.status.health.status'
+  printf '\nLast verdicts\n'
+  k get releasechecks -A --sort-by=.spec.startedAt | awk 'NR == 1 { print; next } { lines[NR] = $0 } END { for (i = (NR > 6 ? NR - 4 : 2); i <= NR; i++) print lines[i] }'
   printf '\nMemory: %s\n\n' "$(docker stats --no-stream --format '{{.MemUsage}}' "$node")"
   printf 'API      http://appointments.localhost:4200/docs\n'
   printf 'Panel    http://grafana.localhost:4200/d/versions?kiosk\n'
@@ -309,13 +316,13 @@ sync() {
   push_platform "${1:-chore: update the platform}"
 }
 
-publish() {
-  local application=${1:-} image=${2:-} copy file
-  [[ "$image" =~ ^[a-z0-9./_-]+:[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?@sha256:[a-f0-9]{64}$ ]] ||
+require_exact_image() {
+  [[ "$1" =~ ^[a-z0-9./_-]+:[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?@sha256:[a-f0-9]{64}$ ]] ||
     fail "use: publish <application> <address:version@sha256:digest>"
-  require_running
-  take_lock
-  open_gitea
+}
+
+change_image_in_git() {
+  local application=$1 image=$2 copy file
   copy=$(mktemp -d)
   git clone -q "http://127.0.0.1:3000/$repository.git" "$copy"
   file="$copy/environments/local/$application.yaml"
@@ -328,6 +335,25 @@ publish() {
   fi
   commit_and_push "$copy" "deploy: $application ${image%@*}"
   say "Published in Git: $application ${image%@*}"
+}
+
+publish() {
+  require_exact_image "${2:-}"
+  require_running
+  take_lock
+  open_gitea
+  change_image_in_git "$1" "$2"
+}
+
+recheck() {
+  local application=${1:-} check
+  require_running
+  check=$(k get releasechecks -A -o json | jq -r --arg application "$application" '
+    [.items[] | select(.spec.deployment == $application)] | sort_by(.spec.startedAt) | last // empty
+      | select(.status.verdict == "Held") | "\(.metadata.namespace) \(.metadata.name)"')
+  [ -n "$check" ] || fail "the last check of '$application' is not held, so there is nothing to check again."
+  k -n "${check% *}" delete releasecheck "${check#* }" >/dev/null
+  say "The version of $application will be checked again in at most one minute"
 }
 
 password() {
@@ -345,7 +371,7 @@ main() {
   shift || true
   case "$command" in
     up | down | stop | status) "$command" ;;
-    sync | publish | password) "$command" "$@" ;;
+    sync | publish | recheck | password) "$command" "$@" ;;
     kubectl)
       require_running
       k "$@"
@@ -354,7 +380,13 @@ main() {
       require_running
       # shellcheck source=toolbox/verify.sh
       source "$work/toolbox/verify.sh"
-      verify
+      # shellcheck source=toolbox/verdicts.sh
+      source "$work/toolbox/verdicts.sh"
+      case "${1:-}" in
+        "") verify ;;
+        verdicts) verify_verdicts ;;
+        *) fail "choose: verify, or verify verdicts" ;;
+      esac
       ;;
     help | -h | --help) usage ;;
     *)
