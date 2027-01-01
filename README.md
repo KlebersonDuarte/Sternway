@@ -4,7 +4,7 @@ A local deployment platform that publishes a version from Git, measures it with 
 
 *Sternway* is the movement of a ship backwards.
 
-> **Status:** a real API with PostgreSQL runs on the platform. A commit exchanges its version without losing requests, and the cluster always returns to what Git says. Synthetic requests arrive all the time, and a dashboard shows errors and response time by version. A controller in Go measures each new version and gives it a verdict with the numbers. It does not undo anything yet, so for now a person undoes a bad one.
+> **Status:** a real API with PostgreSQL runs on the platform. A commit exchanges its version without losing requests, and the cluster always returns to what Git says. Synthetic requests arrive all the time, and a dashboard shows errors and response time by version. A controller in Go measures each new version, and a bad one goes back alone to the last approved one, through a commit with the reason and the numbers. In doubt, nothing is undone and a person is told why.
 
 ## Run it
 
@@ -35,8 +35,9 @@ docker compose run --rm platform password git
 | `down` | Removes the cluster, its data and its state |
 | `status` | Applications, last verdicts, memory and addresses |
 | `verify` | Checks the platform in the real cluster |
-| `verify verdicts` | Publishes a broken, a falling, a slow and a good version and checks each verdict, in about 8 minutes |
-| `publish <application> <image>` | Writes a new version of the application in Git |
+| `verify returns` | Publishes five bad versions and checks that each one goes back, in about 15 minutes |
+| `verify holds` | Takes away the database, the numbers, the requests and the permission, and checks that nothing is undone, in about 20 minutes |
+| `publish <application> <image>` | Writes a new version of the application in Git. With `--irreversible`, this version is never undone alone |
 | `recheck <application>` | Checks again a version that was held |
 | `sync` | Sends `platform/` and `charts/` to the Git server of the cluster |
 | `kubectl` | Runs `kubectl` in this cluster only |
@@ -56,13 +57,14 @@ flowchart LR
     PROM -->|evidence| SW[sternway controller]
     API -.->|which version is running| SW
     SW -->|verdict| CHECK[(ReleaseCheck)]
+    SW ==>|commit that undoes a bad version| GIT
   end
   USER[Browser] -->|127.0.0.1:4200| GW
 ```
 
 **Terraform stops where Git starts.** It creates only what must exist before Git can command: the cluster, Argo CD, the Git server and its password. Argo CD installs the rest from [`platform/`](platform). No object has two owners.
 
-**The Git server lives in the cluster.** A robot will write commits there. This way it needs no GitHub token and does not write in this repository. `up` sends the settings to it, and keeps the published version of each application.
+**The Git server lives in the cluster.** The controller writes commits there. This way it needs no GitHub token and does not write in this repository. `up` sends the settings to it, and keeps the published version of each application.
 
 **The state is not in this folder.** The Terraform state has the key of the cluster, so it stays in the Docker volume `sternway-state`. The passwords do not enter the state: they are ephemeral values sent to a write-only attribute.
 
@@ -81,9 +83,29 @@ flowchart LR
 | `Passed` | 2 minutes ready, with 50 requests or more and no reason to reject |
 | `Rejected` | Two readings in a row with more than 5% of errors, or with 95% of the requests above 500 ms. Also when a copy restarts twice or is not ready in 3 minutes |
 | `Held` | It cannot be blamed or there is no evidence: the database is down, Prometheus does not answer, few requests arrived, the cluster has no room, or the last approved version already had the problem |
+| `RolledBack` | It was rejected, and the commit that undoes it is in Git |
 | `Superseded` | A newer version arrived first |
 
 The decision is a function without Kubernetes or Prometheus ([`internal/verdict`](internal/verdict)), so each failure is a test of milliseconds. An empty or strange answer from Prometheus means "no evidence", never "no errors". The limits belong to each application, in a `ReleasePolicy`, and Kubernetes refuses the ones that make no sense. The controller cannot read secrets or change a Deployment, and `verify` proves it.
+
+**A bad version goes back through Git.** Going back directly in the cluster would not last, because Argo CD would put the bad version again. So the controller commits:
+
+```text
+revert: return appointments to 1.1.0
+
+Version broken was rejected. 100.0% of the answers are errors. ...
+
+Release-Check: appointments/appointments-20270101-120000
+```
+
+- It changes only the line `image:`, and only if Git still asks for the bad version. Other changes made at the same moment stay, and a version published by a person wins.
+- The last line identifies the check. If the controller stops between the commit and the record, it finds the commit and does not repeat it.
+- It goes to the last **approved** version, skipping the ones that were never approved or that failed later.
+- If Git is down, the verdict is already recorded and the commit waits for it.
+
+It stops and calls a person (`Held`) when there is no approved version, when the version that returned is also bad, when Git refuses, or when a version was published with `--irreversible`, because the old code may not understand the new data. An application without `rollback` in its settings receives only the verdict.
+
+**The robot has little power.** Its user in Git is not an administrator, and the branch is protected: it writes in `environments/` and nowhere else. Its token is created by `up` and is not in Git or in the Terraform state.
 
 **Prometheus sees little.** Its permission is to list the copies in the declared namespaces. It has no public address, and only Grafana and the controller reach it. Grafana has no users, so there is no password and nothing to change by hand.
 
@@ -91,6 +113,7 @@ The decision is a function without Kubernetes or Prometheus ([`internal/verdict`
 
 - The container receives the Docker socket, which gives control over Docker. It is how kind creates a cluster. The commands act only on what is named `sternway`, and refuse to start beside another kind cluster.
 - etcd does not wait for the disk, because a slow SSD stopped the cluster in the tests. After a power cut the cluster may need `down` and `up`, which removes its Git history.
+- If the whole computer becomes slow, a good version can look slow and go back. The one that returns will also look slow, so it is held for a person. It does not alternate.
 - Everything listens on `127.0.0.1`, without HTTPS. This is a local laboratory, not a production installation.
 
 ## Tests
@@ -99,7 +122,7 @@ The decision is a function without Kubernetes or Prometheus ([`internal/verdict`
 docker compose run --rm checks
 ```
 
-Shell, Terraform, charts, manifests and every refusal of the command, with a false Docker. The Go tests run with `docker build --target tests -t sternway-tests . && docker run --rm sternway-tests`. CI also creates the whole platform from zero, creates it again to prove that nothing changes, and runs `verify`, which puts a broken version beside the good one to prove that their errors do not mix, books an appointment and restarts the database and the API. Then it exchanges versions while requests arrive and none can fail ([`tests/publication.sh`](tests/publication.sh)). Another job publishes versions that are broken, slow, falling and good, stops the controller and the database in the middle, and checks every verdict ([`toolbox/verdicts.sh`](toolbox/verdicts.sh)). Another stops the command in the middle, removes the cluster from outside and turns it off, and `up` has to recover each time ([`tests/interruptions.sh`](tests/interruptions.sh)).
+Shell, Terraform, charts, manifests and every refusal of the command, with a false Docker. The Go tests run with `docker build --target tests -t sternway-tests . && docker run --rm sternway-tests`. CI also creates the whole platform from zero, creates it again to prove that nothing changes, and runs `verify`, which puts a broken version beside the good one to prove that their errors do not mix, books an appointment and restarts the database and the API. Then it exchanges versions while requests arrive and none can fail ([`tests/publication.sh`](tests/publication.sh)). Two jobs test the decisions ([`toolbox/releases.sh`](toolbox/releases.sh)). One publishes versions that are broken, slow, falling, without a database and without an image, stops Git in the middle of a return, and compares Git, Argo CD and the cluster after each one. The other stops the database, Prometheus and the requests, hangs the database, takes away the permission of the robot, and no commit can appear without proof. Another stops the command in the middle, removes the cluster from outside and turns it off, and `up` has to recover each time ([`tests/interruptions.sh`](tests/interruptions.sh)).
 
 ## Versions
 
