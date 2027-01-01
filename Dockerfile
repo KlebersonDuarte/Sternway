@@ -2,6 +2,8 @@ FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f366835
 ENV CGO_ENABLED=0
 WORKDIR /source
 COPY go.* ./
+RUN go mod download
+COPY api api
 COPY cmd cmd
 COPY internal internal
 

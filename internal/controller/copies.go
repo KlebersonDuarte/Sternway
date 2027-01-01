@@ -1,0 +1,106 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+
+	"github.com/KlebersonDuarte/sternway/internal/verdict"
+)
+
+const longestDetail = 300
+
+var imageReasons = []string{"ErrImagePull", "ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull", "ImageInspectError", "RegistryUnavailable"}
+
+func (r *Releases) copies(ctx context.Context, deployment *appsv1.Deployment) (verdict.Copies, error) {
+	pods, err := r.pods(ctx, deployment.Namespace, deployment.Spec.Selector)
+	if err != nil {
+		return verdict.Copies{}, err
+	}
+	image := deployment.Spec.Template.Spec.Containers[0].Image
+	pods = slices.DeleteFunc(pods, func(pod corev1.Pod) bool {
+		return pod.DeletionTimestamp != nil || len(pod.Spec.Containers) == 0 || pod.Spec.Containers[0].Image != image
+	})
+
+	copies := verdict.Copies{Ready: replaced(deployment)}
+	for _, pod := range pods {
+		for _, condition := range pod.Status.Conditions {
+			if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionFalse {
+				copies.NoRoom = true
+				copies.Detail = condition.Message
+			}
+		}
+		for _, container := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
+			copies.Restarts = max(copies.Restarts, int(container.RestartCount))
+			if waiting := container.State.Waiting; waiting != nil && slices.Contains(imageReasons, waiting.Reason) {
+				copies.ImageNotDownloaded = true
+			}
+			if problem := problemOf(container); problem != "" {
+				copies.Detail = problem
+			}
+		}
+	}
+	copies.Detail = shorten(copies.Detail)
+	return copies, nil
+}
+
+func replaced(deployment *appsv1.Deployment) bool {
+	desired := int32(1)
+	if deployment.Spec.Replicas != nil {
+		desired = *deployment.Spec.Replicas
+	}
+	status := deployment.Status
+	return status.ObservedGeneration >= deployment.Generation &&
+		status.Replicas == desired && status.UpdatedReplicas == desired && status.AvailableReplicas == desired
+}
+
+func problemOf(container corev1.ContainerStatus) string {
+	var parts []string
+	if waiting := container.State.Waiting; waiting != nil && waiting.Reason != "PodInitializing" && waiting.Reason != "ContainerCreating" {
+		parts = append(parts, strings.TrimSpace(waiting.Reason+" "+waiting.Message))
+	}
+	ended := container.LastTerminationState.Terminated
+	if ended == nil {
+		ended = container.State.Terminated
+	}
+	if ended != nil && ended.ExitCode != 0 {
+		parts = append(parts, fmt.Sprintf("last exit code %d (%s)", ended.ExitCode, ended.Reason))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Container %s: %s.", container.Name, strings.Join(parts, ", "))
+}
+
+func shorten(text string) string {
+	characters := []rune(text)
+	if len(characters) <= longestDetail {
+		return text
+	}
+	return string(characters[:longestDetail]) + "..."
+}
+
+func readySince(pods []corev1.Pod) (time.Time, bool) {
+	var latest time.Time
+	available := false
+	for _, pod := range pods {
+		for _, condition := range pod.Status.Conditions {
+			if condition.Type != corev1.PodReady {
+				continue
+			}
+			if condition.Status != corev1.ConditionTrue || pod.DeletionTimestamp != nil {
+				return time.Time{}, false
+			}
+			available = true
+			if condition.LastTransitionTime.After(latest) {
+				latest = condition.LastTransitionTime.Time
+			}
+		}
+	}
+	return latest, available
+}
