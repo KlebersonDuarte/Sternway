@@ -93,7 +93,7 @@ controller() { run helm template sternway "$charts/sternway" --namespace sternwa
 @test "the controller works only in the declared namespaces" {
   controller --set 'namespaces={shop,bakery}'
   [ "$status" -eq 0 ]
-  [[ "$output" != *ClusterRole* && "$output" != *secrets* ]]
+  [[ "$output" != *ClusterRole* && "$output" != *"resources: [secrets"* ]]
   [[ "$output" == *--namespaces=shop,bakery* ]]
   [ "$(grep -cE '^  namespace: (shop|bakery)$' <<<"$output")" -eq 4 ]
 }
@@ -116,4 +116,28 @@ controller() { run helm template sternway "$charts/sternway" --namespace sternwa
     [ "$(yq '.spec.syncPolicy.retry.limit' "$file")" = -1 ]
     [ "$(yq '.spec.syncPolicy.retry.refresh' "$file")" = true ]
   done
+}
+
+@test "the mark of a changed database arrives with the version" {
+  service
+  [[ "$output" != *irreversible* ]]
+  service --set irreversible=true
+  [ "$(yq 'select(.kind == "Deployment") | .metadata.annotations."sternway.internal/irreversible"' <<<"$output")" = true ]
+  service --set-string irreversible=maybe
+  [ "$status" -ne 0 ]
+}
+
+@test "the automatic return is a choice of each application" {
+  service
+  [ "$(yq 'select(.kind == "ReleasePolicy") | .spec.rollback.file' <<<"$output")" = environments/local/appointments.yaml ]
+  service --set release.rollback=null
+  [ "$status" -eq 0 ]
+  [ "$(yq 'select(.kind == "ReleasePolicy") | .spec.rollback' <<<"$output")" = null ]
+  service --set release.rollback.file=platform/images.yaml
+  [ "$status" -ne 0 ]
+}
+
+@test "the controller starts without a token of Git" {
+  controller --set 'namespaces={shop}'
+  [ "$(yq 'select(.kind == "Deployment") | .spec.template.spec.volumes[0].secret.optional' <<<"$output")" = true ]
 }
