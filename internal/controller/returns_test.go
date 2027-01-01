@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	appsv1 "k8s.io/api/apps/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -437,6 +439,43 @@ func TestTheDestinationSurvivesALongHistory(t *testing.T) {
 	w.publishBroken("4.0.0")
 	if w.git.image != imageOf("0.9.0") {
 		t.Fatalf("%s: %s", w.git.image, w.history())
+	}
+}
+
+func TestAChangeOfTheDatabaseIsNeverForgotten(t *testing.T) {
+	w := newReturningWorld(t)
+	w.approve("1.0.0")
+	w.changeDeployment(func(d *appsv1.Deployment) { d.Annotations = map[string]string{irreversibleAnnotation: "true"} })
+	w.publishInGit("2.0.0")
+	w.reconcile()
+	w.changeDeployment(func(d *appsv1.Deployment) { d.Annotations = nil })
+	for i := range 30 {
+		w.publishInGit(fmt.Sprintf("3.%d.0", i))
+		w.reconcile()
+	}
+	w.publishBroken("4.0.0")
+	w.expectHeld("ChangesDatabase", 0)
+}
+
+func TestTheDestinationReachesPrometheus(t *testing.T) {
+	w := newReturningWorld(t)
+	w.approve("1.0.0")
+	w.publishBroken("2.0.0")
+	metrics := make(chan prometheus.Metric, 10)
+	(&Metrics{Reader: w.client, Namespaces: []string{namespace}}).Collect(metrics)
+	close(metrics)
+	destinations := map[string]string{}
+	for metric := range metrics {
+		var written dto.Metric
+		w.must(metric.Write(&written))
+		labels := map[string]string{}
+		for _, label := range written.Label {
+			labels[label.GetName()] = label.GetValue()
+		}
+		destinations[labels["version"]+" "+labels["verdict"]] = labels["returned_to"]
+	}
+	if len(destinations) != 2 || destinations["1.0.0 Passed"] != "" || destinations["2.0.0 RolledBack"] != "1.0.0" {
+		t.Fatal(destinations)
 	}
 }
 

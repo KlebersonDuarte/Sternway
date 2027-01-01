@@ -188,10 +188,11 @@ func (r *Releases) open(ctx context.Context, policy *v1alpha1.ReleasePolicy, dep
 }
 
 func (r *Releases) forgetOld(ctx context.Context, checks []v1alpha1.ReleaseCheck) error {
-	approved := lastApproved(checks)
-	kept := []int{approved, destination(checks), failureAfter(checks, approved)}
+	approved, returnsTo := lastApproved(checks), destination(checks)
+	kept := []int{approved, returnsTo, failureAfter(checks, approved)}
 	for i := range len(checks) - checksKept {
-		if slices.Contains(kept, i) {
+		changedDatabase := checks[i].Spec.Irreversible && i > returnsTo
+		if changedDatabase || slices.Contains(kept, i) {
 			continue
 		}
 		if err := r.Delete(ctx, &checks[i]); client.IgnoreNotFound(err) != nil {
