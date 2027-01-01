@@ -22,6 +22,9 @@ class Misbehave:
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == "/readyz" and PROBLEM == "stuck":
+            await JSONResponse({"status": "never ready on purpose"}, status_code=503)(scope, receive, send)
+            return
         if scope["type"] == "http" and scope["path"] not in HEALTH:
             if PROBLEM == "broken":
                 await JSONResponse({"detail": "broken on purpose"}, status_code=500)(scope, receive, send)

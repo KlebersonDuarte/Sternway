@@ -81,12 +81,14 @@ no_request_failed() {
   printf 'ok  The old copies answered: %s requests, none failed\n' "$total"
 }
 
+gitea_answers() { curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:3000/api/healthz 2>/dev/null; }
+
 undo_test_changes() {
   stop_requests
   k -n sternway delete pod sternway-second --ignore-not-found --wait=false >/dev/null || true
   docker exec "$node" pkill -CONT -x postgres || true
   k -n gitea scale statefulset gitea --replicas=1 >/dev/null || true
-  [ -z "${tunnel_lost:-}" ] || open_gitea || true
+  gitea_answers || { close_gitea; open_gitea; }
   let_robot_write || true
   set_in_git appointments-database '/^replicas: /d' || true
   set_in_git appointments-traffic '/^replicas: /d' || true
@@ -126,7 +128,7 @@ goes_back() {
 }
 
 verify_returns() {
-  local good good_version missing broken crash slow lost requests="" answers tunnel_lost=""
+  local good good_version missing broken crash slow lost stuck requests="" answers
   prepare_release_tests
 
   say "Preparing the bad versions"
@@ -134,6 +136,7 @@ verify_returns() {
   crash=$(make_version crash)
   slow=$(make_version slow)
   lost=$(make_version lost)
+  stuck=$(make_version stuck)
   missing="localhost/appointments-api:missing@sha256:$(printf '%064d' 0)"
   test_limits "readySeconds: 90"
 
@@ -151,19 +154,19 @@ verify_returns() {
   publish_version "$missing"
   goes_back "$missing" ImageNotDownloaded 240 "An image that does not exist goes back"
   publish_version "$lost"
-  goes_back "$lost" CopiesNotReady 240 "A version with the wrong database address goes back"
+  goes_back "$lost" CopiesRestart 240 "A version with the wrong database address goes back"
+  publish_version "$stuck"
+  goes_back "$stuck" CopiesNotReady 240 "A version that is never ready goes back"
   no_request_failed
 
   publish_version "$crash"
   check 60 "A version that falls arrives in the cluster" verdict_is crash Observing WaitingForCopies
-  tunnel_lost=yes
   close_gitea
   k -n gitea scale statefulset gitea --replicas=0 >/dev/null
   check 240 "Without Git, the verdict is recorded and the return waits" waits_for_git crash
   k -n gitea scale statefulset gitea --replicas=1 >/dev/null
   open_gitea
   trap undo_test_changes EXIT
-  tunnel_lost=""
   goes_back "$crash" CopiesRestart 180 "When Git is back, the version that falls goes back"
 
   check 420 "The version that returned is approved again" verdict_is "$good_version" Passed Healthy
@@ -196,7 +199,7 @@ stays_held() {
 }
 
 verify_holds() {
-  local good good_version steady broken head started requests="" answers tunnel_lost=""
+  local good good_version steady broken head started requests="" answers
   prepare_release_tests
 
   say "Preparing the versions"
@@ -223,12 +226,12 @@ verify_holds() {
   check 120 "Prometheus returns" has_copies observation prometheus 1
 
   set_in_git appointments-traffic '$ a replicas: 0'
-  check 90 "The requests stop" has_copies appointments appointments-traffic 0
+  check 90 "The requests stop" has_copies observation appointments-traffic 0
   publish_version "$steady"
   head=$(git_head)
   stays_held steady NotEnoughRequests "Without requests, a person decides" "$head"
   set_in_git appointments-traffic '/^replicas: /d'
-  check 120 "The requests return" has_copies appointments appointments-traffic 1
+  check 120 "The requests return" has_copies observation appointments-traffic 1
 
   publish_version "$good"
   head=$(git_head)

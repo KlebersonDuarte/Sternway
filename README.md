@@ -35,7 +35,7 @@ docker compose run --rm platform password git
 | `down` | Removes the cluster, its data and its state |
 | `status` | Applications, last verdicts, memory and addresses |
 | `verify` | Checks the platform in the real cluster |
-| `verify returns` | Publishes five bad versions and checks that each one goes back, in about 15 minutes |
+| `verify returns` | Publishes six bad versions and checks that each one goes back, in about 15 minutes |
 | `verify holds` | Takes away the database, the numbers, the requests and the permission, and checks that nothing is undone, in about 20 minutes |
 | `publish <application> <image>` | Writes a new version of the application in Git. With `--irreversible`, this version is never undone alone |
 | `recheck <application>` | Checks again a version that was held |
@@ -122,7 +122,7 @@ It stops and calls a person (`Held`) when there is no approved version, when the
 docker compose run --rm checks
 ```
 
-Shell, Terraform, charts, manifests and every refusal of the command, with a false Docker. The Go tests run with `docker build --target tests -t sternway-tests . && docker run --rm sternway-tests`. CI also creates the whole platform from zero, creates it again to prove that nothing changes, and runs `verify`, which puts a broken version beside the good one to prove that their errors do not mix, books an appointment and restarts the database and the API. Then it exchanges versions while requests arrive and none can fail ([`tests/publication.sh`](tests/publication.sh)). Two jobs test the decisions ([`toolbox/releases.sh`](toolbox/releases.sh)). One publishes versions that are broken, slow, falling, without a database and without an image, stops Git in the middle of a return, and compares Git, Argo CD and the cluster after each one. The other stops the database, Prometheus and the requests, hangs the database, takes away the permission of the robot, and no commit can appear without proof. Another stops the command in the middle, removes the cluster from outside and turns it off, and `up` has to recover each time ([`tests/interruptions.sh`](tests/interruptions.sh)).
+Shell, Terraform, charts, manifests and every refusal of the command, with a false Docker. The Go tests run with `docker build --target tests -t sternway-tests . && docker run --rm sternway-tests`. CI also creates the whole platform from zero, creates it again to prove that nothing changes, and runs `verify`, which puts a broken version beside the good one to prove that their errors do not mix, books an appointment and restarts the database and the API. Then it exchanges versions while requests arrive and none can fail ([`tests/publication.sh`](tests/publication.sh)). Two jobs test the decisions ([`toolbox/releases.sh`](toolbox/releases.sh)). One publishes versions that are broken, slow, falling, never ready, without a database and without an image, stops Git in the middle of a return, and compares Git, Argo CD and the cluster after each one. The other stops the database, Prometheus and the requests, hangs the database, takes away the permission of the robot, and no commit can appear without proof. Another stops the command in the middle, removes the cluster from outside and turns it off, and `up` has to recover each time ([`tests/interruptions.sh`](tests/interruptions.sh)).
 
 ## Versions
 
