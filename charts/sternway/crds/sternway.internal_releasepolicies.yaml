@@ -111,15 +111,15 @@ spec:
                     maximum: 600
                     minimum: 0
                     type: integer
-                required:
-                - warmUpSeconds
                 type: object
                 x-kubernetes-validations:
                 - message: observeSeconds must be at least 30 seconds longer than
                     warmUpSeconds
-                  rule: self.warmUpSeconds + 30 <= self.observeSeconds
+                  rule: '!has(self.warmUpSeconds) || !has(self.observeSeconds) ||
+                    self.warmUpSeconds + 30 <= self.observeSeconds'
                 - message: evidenceSeconds cannot be shorter than observeSeconds
-                  rule: self.evidenceSeconds >= self.observeSeconds
+                  rule: '!has(self.evidenceSeconds) || !has(self.observeSeconds) ||
+                    self.evidenceSeconds >= self.observeSeconds'
               measurements:
                 default: {}
                 properties:

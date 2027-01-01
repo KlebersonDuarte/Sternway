@@ -24,8 +24,8 @@ type ReleasePolicySpec struct {
 	Measurements Measurements `json:"measurements,omitzero"`
 }
 
-// +kubebuilder:validation:XValidation:rule="self.warmUpSeconds + 30 <= self.observeSeconds",message="observeSeconds must be at least 30 seconds longer than warmUpSeconds"
-// +kubebuilder:validation:XValidation:rule="self.evidenceSeconds >= self.observeSeconds",message="evidenceSeconds cannot be shorter than observeSeconds"
+// +kubebuilder:validation:XValidation:rule="!has(self.warmUpSeconds) || !has(self.observeSeconds) || self.warmUpSeconds + 30 <= self.observeSeconds",message="observeSeconds must be at least 30 seconds longer than warmUpSeconds"
+// +kubebuilder:validation:XValidation:rule="!has(self.evidenceSeconds) || !has(self.observeSeconds) || self.evidenceSeconds >= self.observeSeconds",message="evidenceSeconds cannot be shorter than observeSeconds"
 type Limits struct {
 	// +kubebuilder:default=5
 	// +kubebuilder:validation:Minimum=1
@@ -59,6 +59,7 @@ type Limits struct {
 	// +kubebuilder:default=30
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=600
+	// +optional
 	WarmUpSeconds int32 `json:"warmUpSeconds"`
 }
 
