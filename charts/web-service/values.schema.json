@@ -21,6 +21,15 @@
       }
     },
     "prepareCommand": { "type": "array", "items": { "type": "string" } },
+    "release": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "dependsOn": { "type": "array", "items": { "type": "string" } },
+        "limits": { "type": "object" },
+        "measurements": { "type": "object" }
+      }
+    },
     "probes": {
       "type": "object",
       "additionalProperties": false,

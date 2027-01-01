@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["image", "namespaces", "prometheus"],
+  "properties": {
+    "global": { "type": "object" },
+    "image": { "type": "string", "pattern": "^sternway:[a-f0-9]{12}$" },
+    "namespaces": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" }
+    },
+    "prometheus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "namespace"],
+      "properties": {
+        "url": { "type": "string", "pattern": "^http://" },
+        "namespace": { "type": "string" }
+      }
+    },
+    "resources": { "type": "object" }
+  }
+}

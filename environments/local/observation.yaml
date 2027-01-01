@@ -1,2 +1,3 @@
 host: grafana.localhost
-namespaces: [appointments]
+namespaces: [appointments, sternway]
+readers: [sternway]

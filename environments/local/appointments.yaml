@@ -8,3 +8,7 @@ secretEnv:
     secret: appointments-database
     key: url
 prepareCommand: [python, -m, app.create_tables]
+release:
+  dependsOn: [appointments-database]
+  measurements:
+    duration: http_request_duration_highr_seconds_bucket
