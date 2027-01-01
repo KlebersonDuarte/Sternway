@@ -495,7 +495,7 @@
             "properties": [
               {
                 "id": "custom.minWidth",
-                "value": 140
+                "value": 110
               }
             ]
           },
@@ -507,7 +507,7 @@
             "properties": [
               {
                 "id": "custom.minWidth",
-                "value": 120
+                "value": 110
               },
               {
                 "id": "custom.cellOptions",
@@ -659,11 +659,11 @@
               "check": true
             },
             "indexByName": {
-              "Value": 0,
-              "version": 1,
-              "digest": 2,
-              "verdict": 3,
-              "reason": 4
+              "version": 0,
+              "verdict": 1,
+              "reason": 2,
+              "Value": 3,
+              "digest": 4
             },
             "renameByName": {
               "Value": "Started",
