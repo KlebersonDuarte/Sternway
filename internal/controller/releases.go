@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 
 	"github.com/KlebersonDuarte/sternway/api/v1alpha1"
 	"github.com/KlebersonDuarte/sternway/internal/evidence"
+	"github.com/KlebersonDuarte/sternway/internal/gitops"
 	"github.com/KlebersonDuarte/sternway/internal/verdict"
 )
 
@@ -32,15 +34,23 @@ const (
 	policyLabel     = "sternway.internal/policy"
 	versionLabel    = "app.kubernetes.io/version"
 	digestLabel     = "sternway/digest"
+
+	irreversibleAnnotation = "sternway.internal/irreversible"
 )
 
 type EvidenceReader interface {
 	Read(ctx context.Context, question evidence.Question) (*verdict.Evidence, error)
 }
 
+type Repository interface {
+	Return(ctx context.Context, change gitops.Return) (string, error)
+	Find(ctx context.Context, file, check string) (string, error)
+}
+
 type Releases struct {
 	client.Client
 	Evidence EvidenceReader
+	Git      Repository
 	Now      func() time.Time
 }
 
@@ -92,7 +102,10 @@ func (r *Releases) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Re
 
 	image := deployment.Spec.Template.Spec.Containers[0].Image
 	current := last(checks)
-	if current == nil || current.Spec.Image != image {
+	if current == nil || current.Spec.Image != image || cameBack(current, now) {
+		if err := r.stopReturning(ctx, &policy, current, now); err != nil {
+			return ctrl.Result{}, err
+		}
 		if err := r.supersede(ctx, current, verdict.NewerVersion, "A newer version arrived first.", now); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -104,6 +117,9 @@ func (r *Releases) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Re
 		if err := r.forgetOld(ctx, checks); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+	if current.Returning() {
+		return r.goBack(ctx, &policy, current, now)
 	}
 	if !current.Open() {
 		return ctrl.Result{RequeueAfter: betweenVisits}, nil
@@ -159,6 +175,9 @@ func (r *Releases) open(ctx context.Context, policy *v1alpha1.ReleasePolicy, dep
 			Version:    labels[versionLabel],
 			Digest:     labels[digestLabel],
 			StartedAt:  metav1.NewTime(startedAt),
+
+			Irreversible: deployment.Annotations[irreversibleAnnotation] == "true",
+			ReturnOf:     returnOf(previous, deployment.Spec.Template.Spec.Containers[0].Image),
 		},
 	}
 	if err := r.Create(ctx, check); err != nil {
@@ -170,8 +189,9 @@ func (r *Releases) open(ctx context.Context, policy *v1alpha1.ReleasePolicy, dep
 
 func (r *Releases) forgetOld(ctx context.Context, checks []v1alpha1.ReleaseCheck) error {
 	approved := lastApproved(checks)
+	kept := []int{approved, destination(checks), failureAfter(checks, approved)}
 	for i := range len(checks) - checksKept {
-		if i == approved {
+		if slices.Contains(kept, i) {
 			continue
 		}
 		if err := r.Delete(ctx, &checks[i]); client.IgnoreNotFound(err) != nil {
@@ -214,8 +234,12 @@ func (r *Releases) observe(ctx context.Context, policy *v1alpha1.ReleasePolicy, 
 	if reading.Evidence != nil {
 		check.Status.Evidence = evidenceOf(*reading.Evidence)
 	}
+	decision, check.Status.Rollback = decideReturn(policy, checks, decision, now)
 	if err := r.record(ctx, check, decision, now); err != nil {
 		return ctrl.Result{}, err
+	}
+	if check.Returning() {
+		return r.goBack(ctx, policy, check, now)
 	}
 	return ctrl.Result{RequeueAfter: betweenReadings}, nil
 }
@@ -224,7 +248,7 @@ func (r *Releases) record(ctx context.Context, check *v1alpha1.ReleaseCheck, dec
 	check.Status.Verdict = v1alpha1.Verdict(decision.Verdict)
 	check.Status.Reason = string(decision.Reason)
 	check.Status.Message = decision.Message
-	if decision.Verdict != verdict.Observing {
+	if decision.Verdict != verdict.Observing && check.Open() {
 		finished := metav1.NewTime(now)
 		check.Status.FinishedAt = &finished
 	}

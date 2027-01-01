@@ -11,6 +11,7 @@ const (
 	Observing  Verdict = "Observing"
 	Passed     Verdict = "Passed"
 	Rejected   Verdict = "Rejected"
+	RolledBack Verdict = "RolledBack"
 	Held       Verdict = "Held"
 	Superseded Verdict = "Superseded"
 )
@@ -34,6 +35,10 @@ const (
 	ExistedBefore         Reason = "ExistedBefore"
 	NewerVersion          Reason = "NewerVersion"
 	ApplicationRemoved    Reason = "ApplicationRemoved"
+	ReturnedVersionIsBad  Reason = "ReturnedVersionIsBad"
+	NothingToReturnTo     Reason = "NothingToReturnTo"
+	ChangesDatabase       Reason = "ChangesDatabase"
+	ReturnRefused         Reason = "ReturnRefused"
 )
 
 const (
