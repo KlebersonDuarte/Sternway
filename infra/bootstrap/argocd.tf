@@ -24,5 +24,8 @@ resource "helm_release" "root_application" {
   namespace       = kubernetes_namespace_v1.argocd.metadata[0].name
   chart           = "${path.module}/root-application"
 
+  # Helm compares only the chart version, so a changed template would not reach an existing cluster.
+  values = [yamlencode({ templateHash = filesha256("${path.module}/root-application/templates/application.yaml") })]
+
   depends_on = [helm_release.argocd]
 }
