@@ -474,6 +474,10 @@
             },
             "properties": [
               {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
                 "id": "unit",
                 "value": "dateTimeAsLocal"
               },
