@@ -523,12 +523,12 @@
                     "options": {
                       "Observing": {
                         "text": "Observing",
-                        "color": "#5B93A6",
+                        "color": "#47788A",
                         "index": 0
                       },
                       "Passed": {
                         "text": "Passed",
-                        "color": "#2F7F9E",
+                        "color": "#2C7892",
                         "index": 1
                       },
                       "Rejected": {
