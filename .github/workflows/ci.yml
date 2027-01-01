@@ -90,16 +90,22 @@ jobs:
         if: always()
         run: docker compose run --rm platform down
 
-  verdicts:
-    name: Verdicts of good and bad versions
+  releases:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Bad versions go back, command: returns }
+          - { name: Nothing is undone without proof, command: holds }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: docker compose run --rm platform up
-      - run: docker compose run --rm platform verify verdicts
+      - run: docker compose run --rm platform verify ${{ matrix.command }}
       - name: Show the checks on failure
         if: failure()
         run: |

@@ -5,6 +5,7 @@
   "required": ["image", "url", "host", "every", "bookEvery"],
   "properties": {
     "global": { "type": "object" },
+    "replicas": { "enum": [0, 1] },
     "image": { "type": "string", "pattern": "^sternway:[a-f0-9]{12}$" },
     "url": { "type": "string", "pattern": "^http://" },
     "host": { "type": "string", "pattern": "^[a-z0-9-]+\\.localhost$" },

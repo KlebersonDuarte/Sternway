@@ -15,6 +15,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "replicas": { "enum": [0, 1] },
         "image": { "$ref": "#/$defs/image" },
         "storage": { "type": "string", "pattern": "^[0-9]+(Mi|Gi)$" },
         "retention": {
