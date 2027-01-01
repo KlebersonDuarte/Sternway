@@ -110,3 +110,10 @@ controller() { run helm template sternway "$charts/sternway" --namespace sternwa
   service
   [[ "$output" == *"kind: ReleasePolicy"* ]]
 }
+
+@test "Argo CD never gives up on an application" {
+  for file in "$BATS_TEST_DIRNAME"/../platform/applications/*.yaml; do
+    [ "$(yq '.spec.syncPolicy.retry.limit' "$file")" = -1 ]
+    [ "$(yq '.spec.syncPolicy.retry.refresh' "$file")" = true ]
+  done
+}
