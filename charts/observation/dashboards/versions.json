@@ -76,7 +76,7 @@
       "id": 2,
       "type": "state-timeline",
       "title": "Track",
-      "description": "How many copies of each version answer the measurements. Light blue is a single copy, usually during a change. Gray means that no version answered.",
+      "description": "How many copies of each version answer the measurements. Light blue is a single copy, usually during a change. Magenta is a version judged bad. Gray means that no version answered.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -90,7 +90,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "label_replace((count by (version, digest) (up{application=\"$application\"} == 1) + 100 * ((0 * count by (version, digest) (up{application=\"$application\"} == 1) + time()) >= bool on (version, digest) (max by (version, digest) (sternway_release_check_started_seconds{app=\"$application\", verdict=~\"Rejected|RolledBack\"} @ end()) >= max by (version, digest) (sternway_release_check_started_seconds{app=\"$application\"} @ end())))) or count by (version, digest) (up{application=\"$application\"} == 1), \"version\", \"$1…\", \"version\", \"(.{11}).+\")",
+          "expr": "label_replace((count by (version, digest) (up{application=\"$application\"} == 1) + 100 * (max by (version, digest) ((sternway_release_check_started_seconds{app=\"$application\", verdict=~\"Rejected|RolledBack\"} @ end() or sternway_release_check_started_seconds{app=\"$application\", reason=~\"ReturnedVersionIsBad|NothingToReturnTo|ChangesDatabase|ReturnRefused\"} @ end()) <= time()) >= bool on (version, digest) max by (version, digest) (sternway_release_check_started_seconds{app=\"$application\"} @ end() <= time()))) or count by (version, digest) (up{application=\"$application\"} == 1), \"version\", \"$1…\", \"version\", \"(.{11}).+\")",
           "legendFormat": "{{version}} {{digest}}",
           "datasource": {
             "type": "prometheus",
