@@ -89,12 +89,12 @@ undo_test_changes() {
   docker exec "$node" pkill -CONT -x postgres || true
   k -n gitea scale statefulset gitea --replicas=1 >/dev/null || true
   gitea_answers || { close_gitea; open_gitea; }
-  let_robot_write || true
-  set_in_git appointments-database '/^replicas: /d' || true
-  set_in_git appointments-traffic '/^replicas: /d' || true
-  set_in_git observation '/^prometheus: /d' || true
-  set_in_git appointments '/^  limits: /d' || true
-  publish_version "$good" || true
+  (let_robot_write) || true
+  (set_in_git appointments-database '/^replicas: /d') || true
+  (set_in_git appointments-traffic '/^replicas: /d') || true
+  (set_in_git observation '/^prometheus: /d') || true
+  (set_in_git appointments '/^  limits: /d') || true
+  (publish_version "$good") || true
   close_gitea
 }
 
@@ -239,6 +239,13 @@ verify_holds() {
   started=$(last_check .status.progress.windowStart)
   start_second_controller
   k -n sternway delete pod -l app.kubernetes.io/name=sternway >/dev/null
+  check 90 "Another controller continues the check" was_read_after "$(last_check .status.progress.lastReading)"
+  [ "$(last_check .status.progress.windowStart)" = "$started" ] || fail "the check started again with the controller."
+  check 300 "The check that changed controllers is approved" verdict_is "$good_version" Passed Healthy
+
+  check_again
+  check 180 "The same version is being measured again" verdict_is "$good_version" Observing Measuring
+  started=$(last_check .status.progress.windowStart)
   docker exec "$node" pkill -STOP -x postgres
   sleep 45
   docker exec "$node" pkill -CONT -x postgres || true
@@ -246,8 +253,8 @@ verify_holds() {
   printf '    %s: %s\n' "$(last_check .status.verdict)" "$(last_check .status.message)"
   [[ "$(last_check .status.verdict)" == Passed || "$(last_check .status.reason)" == DependencyUnavailable ]] ||
     fail "the version was blamed for a database that hangs."
-  [[ "$(last_check .status.reason)" == DependencyUnavailable || "$(last_check .status.progress.windowStart)" == "$started" ]] ||
-    fail "the check started again with the controller."
+  [[ "$(last_check .status.reason)" == DependencyUnavailable || "$(last_check .status.progress.windowStart)" != "$started" ]] ||
+    fail "the time without the database was counted."
   nothing_was_undone "$head"
   k -n sternway delete pod sternway-second --wait=false >/dev/null
 
@@ -268,6 +275,8 @@ verify_holds() {
   trap - EXIT
   say "Nothing was undone without proof"
 }
+
+was_read_after() { [[ "$(last_check .status.progress.lastReading)" > "$1" ]]; }
 
 does_not_run() { [ "$(running_image)" != "$1" ] && only_runs "$(running_image)"; }
 
