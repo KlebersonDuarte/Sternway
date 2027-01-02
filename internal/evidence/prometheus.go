@@ -19,6 +19,8 @@ import (
 const (
 	freshness    = 30 * time.Second
 	beforeWindow = 2 * time.Minute
+	lastMoments  = 15 * time.Second
+	enoughToTell = 20
 	largestBody  = 1 << 20
 )
 
@@ -39,6 +41,7 @@ type Question struct {
 	Version     Version
 	SinceStart  time.Duration
 	SinceLast   time.Duration
+	SinceWarm   time.Duration
 	Approved    *Version
 	ApprovedEnd time.Time
 }
@@ -64,30 +67,88 @@ func (p *Prometheus) Read(ctx context.Context, question Question) (*verdict.Evid
 	if err != nil || copies == nil {
 		return nil, err
 	}
-	requests, err := p.query(ctx, fmt.Sprintf(`sum(increase(%s{%s}[%s]))`, question.Names.Requests, selector, seconds(question.SinceStart)), now)
+	requests, err := p.count(ctx, question.Names, selector, question.SinceStart, now)
 	if err != nil {
 		return nil, err
 	}
-	if requests == nil || *requests == 0 {
-		return &verdict.Evidence{}, nil
+	if requests == 0 {
+		return p.noRequests(ctx, question, selector)
 	}
-	recent, err := p.measure(ctx, question.Names, selector, question.SinceLast, now)
+	window, err := p.window(ctx, question, selector)
+	if err != nil {
+		return nil, err
+	}
+	recent, err := p.measure(ctx, question.Names, selector, window, now)
 	if err != nil || recent == nil {
 		return nil, err
 	}
-	evidence := &verdict.Evidence{Requests: *requests, Now: *recent}
+	evidence := &verdict.Evidence{Requests: requests, Now: *recent, WithWarmUp: window == question.SinceStart && window != question.SinceLast}
 	if question.Approved != nil {
-		evidence.Before, err = p.measure(ctx, question.Names, question.Approved.selector(), beforeWindow, question.ApprovedEnd)
-		if err != nil {
+		if evidence.Before, err = p.before(ctx, question); err != nil {
 			return nil, err
 		}
 	}
 	return evidence, nil
 }
 
+// noRequests answers no evidence when there are requests without the label of the status, because their errors cannot be seen.
+func (p *Prometheus) noRequests(ctx context.Context, question Question, selector string) (*verdict.Evidence, error) {
+	unlabeled, err := p.query(ctx, fmt.Sprintf(`sum(increase(%s{%s}[%s]))`, question.Names.Requests, selector, seconds(question.SinceStart)), time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	if unlabeled != nil && *unlabeled > 0 {
+		return nil, fmt.Errorf("the requests do not have the label %q", question.Names.StatusLabel)
+	}
+	return &verdict.Evidence{}, nil
+}
+
+// window is the shortest one with enough requests, because one error in three is not a percentage.
+func (p *Prometheus) window(ctx context.Context, question Question, selector string) (time.Duration, error) {
+	for _, window := range []time.Duration{question.SinceLast, question.SinceWarm} {
+		if window == 0 {
+			continue
+		}
+		requests, err := p.count(ctx, question.Names, selector, window, time.Time{})
+		if err != nil {
+			return 0, err
+		}
+		if requests >= enoughToTell {
+			return window, nil
+		}
+	}
+	return question.SinceStart, nil
+}
+
+// before also looks at the last moments of the approved version, because a failure from outside may have started in them.
+func (p *Prometheus) before(ctx context.Context, question Question) (*verdict.Measurement, error) {
+	selector := question.Approved.selector()
+	before, err := p.measure(ctx, question.Names, selector, beforeWindow, question.ApprovedEnd)
+	if err != nil || before == nil {
+		return nil, err
+	}
+	requests, err := p.count(ctx, question.Names, selector, lastMoments, question.ApprovedEnd)
+	if err != nil || requests < enoughToTell {
+		return before, err
+	}
+	end, err := p.measure(ctx, question.Names, selector, lastMoments, question.ApprovedEnd)
+	if err != nil || end == nil {
+		return before, err
+	}
+	return &verdict.Measurement{ErrorPercent: max(before.ErrorPercent, end.ErrorPercent), Time95: max(before.Time95, end.Time95)}, nil
+}
+
+func (p *Prometheus) count(ctx context.Context, names Names, selector string, window time.Duration, at time.Time) (float64, error) {
+	requests, err := p.query(ctx, fmt.Sprintf(`sum(increase(%s{%s, %s!=""}[%s]))`, names.Requests, selector, names.StatusLabel, seconds(window)), at)
+	if err != nil || requests == nil {
+		return 0, err
+	}
+	return *requests, nil
+}
+
 func (p *Prometheus) measure(ctx context.Context, names Names, selector string, window time.Duration, at time.Time) (*verdict.Measurement, error) {
 	errorPercent, err := p.query(ctx, fmt.Sprintf(
-		`100 * (sum(increase(%[1]s{%[2]s, %[3]s=~"5.."}[%[4]s])) or vector(0)) / sum(increase(%[1]s{%[2]s}[%[4]s]))`,
+		`100 * (sum(increase(%[1]s{%[2]s, %[3]s=~"5.."}[%[4]s])) or vector(0)) / sum(increase(%[1]s{%[2]s, %[3]s!=""}[%[4]s]))`,
 		names.Requests, selector, names.StatusLabel, seconds(window)), at)
 	if err != nil || errorPercent == nil {
 		return nil, err

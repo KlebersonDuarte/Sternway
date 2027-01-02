@@ -370,6 +370,18 @@ func TestProblemsOfTheCopiesAreExplained(t *testing.T) {
 		reason  string
 		detail  string
 	}{
+		"registry that does not answer": {corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "web", State: waiting("ErrImagePull", "dial tcp: lookup ghcr.io: no such host")}}},
+			"Held", "ImagePending", "no such host"},
+		"disk without room for the image": {corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "web", State: waiting("ImagePullBackOff", "no space left on device")}}},
+			"Held", "ImagePending", "no space left on device"},
+		"registry that refuses for some time": {corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "web", State: waiting("ErrImagePull", "429 Too Many Requests")}}},
+			"Held", "ImagePending", "429"},
+		"image that is still arriving": {corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "web", State: waiting("ContainerCreating", "")}}},
+			"Held", "ImagePending", "No copy started"},
+		"image with an invalid name": {corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "web", State: waiting("InvalidImageName", "")}}},
+			"Rejected", "ImageNotDownloaded", "InvalidImageName"},
+		"copy that runs and is never ready": {corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "web", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(noon)}}}, {Name: "other", State: waiting("ContainerCreating", "")}}},
+			"Rejected", "CopiesNotReady", "not ready in 3m0s"},
 		"image that does not exist": {corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{Name: "prepare", State: waiting("ImagePullBackOff", "not found")}}},
 			"Rejected", "ImageNotDownloaded", "Container prepare: ImagePullBackOff not found."},
 		"crash in a loop": {corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "web", RestartCount: 4, State: waiting("CrashLoopBackOff", ""), LastTerminationState: crashed}}},
@@ -425,7 +437,7 @@ func TestHistoryKeepsTheLastChecksAndTheApprovedOne(t *testing.T) {
 		w.pass(30 * time.Second)
 	}
 	checks := w.checks()
-	if len(checks) != checksKept+1 || checks[0].Spec.Version != "1.0.0" || last(checks).Spec.Version != "2.29.0" {
+	if len(checks) != checksKept+2 || checks[0].Spec.Version != "1.0.0" || checks[1].Spec.Version != "2.0.0" || last(checks).Spec.Version != "2.29.0" {
 		t.Fatalf("%d checks: %s", len(checks), w.history())
 	}
 }

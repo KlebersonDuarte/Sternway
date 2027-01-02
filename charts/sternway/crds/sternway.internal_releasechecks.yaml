@@ -131,12 +131,20 @@ spec:
                 description: Progress is what the controller needs to continue after
                   a restart.
                 properties:
+                  badReadings:
+                    format: int32
+                    type: integer
+                  dependencyFirstMissing:
+                    format: date-time
+                    type: string
                   dependencyMissingSince:
                     format: date-time
                     type: string
                   errorReadings:
                     format: int32
                     type: integer
+                  imageMissing:
+                    type: boolean
                   lastEvidence:
                     format: date-time
                     type: string
@@ -146,6 +154,9 @@ spec:
                   notReadySince:
                     format: date-time
                     type: string
+                  readings:
+                    format: int32
+                    type: integer
                   readySince:
                     format: date-time
                     type: string
@@ -174,6 +185,9 @@ spec:
                   image:
                     type: string
                   problem:
+                    type: string
+                  refusedSince:
+                    format: date-time
                     type: string
                   since:
                     format: date-time
