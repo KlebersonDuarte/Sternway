@@ -49,7 +49,16 @@ func (g *falseGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Header.Get("Authorization") != "token "+g.token:
 		refuse(http.StatusUnauthorized, "invalid username, password or token")
 	case r.Method == http.MethodGet && r.URL.Path == repository+"/contents/"+file:
-		_ = json.NewEncoder(w).Encode(map[string]any{"sha": g.sha(), "encoding": "base64", "content": []byte(g.content())})
+		content := g.content()
+		if reference := r.URL.Query().Get("ref"); reference != "main" {
+			var position int
+			if _, err := fmt.Sscanf(reference, "commit-%d", &position); err != nil || position >= len(g.commits) {
+				refuse(http.StatusNotFound, "object does not exist")
+				return
+			}
+			content = g.commits[position].content
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"sha": g.sha(), "encoding": "base64", "content": []byte(content)})
 	case r.Method == http.MethodGet && r.URL.Path == repository+"/commits" && r.URL.Query().Get("path") == file:
 		var list []map[string]any
 		for i := len(g.commits) - 1; i >= 0; i-- {
@@ -110,27 +119,31 @@ func newGitea(t *testing.T, server *falseGitea) (*Gitea, string) {
 }
 
 func healthy() *falseGitea {
-	return &falseGitea{token: "secret", canWrite: true, commits: []commit{{"deploy: api 2\n", original}}}
+	return &falseGitea{token: "secret", canWrite: true, commits: []commit{{"deploy: api 1\n", withImage(change.To)}, {"deploy: api 2\n", original}}}
+}
+
+func withImage(image string) string {
+	return strings.Replace(original, "image: registry/api:2@sha256:bb\n", "image: "+image+"\n", 1)
 }
 
 func TestReturnChangesOnlyTheImage(t *testing.T) {
 	server := healthy()
 	client, _ := newGitea(t, server)
 	made, err := client.Return(context.Background(), change)
-	if err != nil || made != "commit-1" {
+	if err != nil || made != "commit-2" {
 		t.Fatal(made, err)
 	}
 	if want := strings.Replace(original, "image: registry/api:2@sha256:bb\n", "image: registry/api:1@sha256:aa\n", 1); server.content() != want {
 		t.Fatalf("got:\n%s", server.content())
 	}
-	if want := "revert: return api to 1\n\n38.0% of the answers are errors.\n\nRelease-Check: shop/api-1\n"; server.commits[1].message != want {
-		t.Fatalf("got:\n%s", server.commits[1].message)
+	if want := "revert: return api to 1\n\n38.0% of the answers are errors.\n\nRelease-Check: shop/api-1\n"; server.commits[2].message != want {
+		t.Fatalf("got:\n%s", server.commits[2].message)
 	}
 }
 
 func TestReturnKeepsWindowsLineEndings(t *testing.T) {
 	server := healthy()
-	server.commits[0].content = "host: x\r\nimage: " + change.From + "\r\nport: 1\r\n"
+	server.commits[1].content = "host: x\r\nimage: " + change.From + "\r\nport: 1\r\n"
 	client, _ := newGitea(t, server)
 	if _, err := client.Return(context.Background(), change); err != nil {
 		t.Fatal(err)
@@ -197,7 +210,7 @@ func TestACommitWithALostAnswerIsNotRepeated(t *testing.T) {
 	server.commits = append(server.commits, commit{"feat: more copies\n", server.content() + "replicas: 3\n"})
 	server.Unlock()
 	made, err := client.Return(context.Background(), change)
-	if err != nil || made != "commit-1" || server.writes != 1 {
+	if err != nil || made != "commit-2" || server.writes != 1 {
 		t.Fatal(made, err, server.writes)
 	}
 }
@@ -226,13 +239,18 @@ func TestAnErrorTextCannotInventAnIdentifier(t *testing.T) {
 
 func TestWhatOnlyAPersonCanCorrectIsRefused(t *testing.T) {
 	tests := map[string]func(*falseGitea, *Return, string){
-		"without permission":     func(g *falseGitea, _ *Return, _ string) { g.canWrite = false },
-		"wrong token":            func(g *falseGitea, _ *Return, _ string) { g.token = "other" },
-		"file that is not there": func(_ *falseGitea, c *Return, _ string) { c.File = "environments/local/none.yaml" },
-		"no image":               func(g *falseGitea, _ *Return, _ string) { g.commits[0].content = "host: x\n  image: y\n" },
-		"two images":             func(g *falseGitea, _ *Return, _ string) { g.commits[0].content = original + "image: z\n" },
-		"no token":               func(_ *falseGitea, _ *Return, token string) { _ = os.Remove(token) },
-		"empty token":            func(_ *falseGitea, _ *Return, token string) { _ = os.WriteFile(token, []byte("\n"), 0o600) },
+		"without permission":             func(g *falseGitea, _ *Return, _ string) { g.canWrite = false },
+		"wrong token":                    func(g *falseGitea, _ *Return, _ string) { g.token = "other" },
+		"file that is not there":         func(_ *falseGitea, c *Return, _ string) { c.File = "environments/local/none.yaml" },
+		"no image":                       func(g *falseGitea, _ *Return, _ string) { g.commits[1].content = "host: x\n  image: y\n" },
+		"two images":                     func(g *falseGitea, _ *Return, _ string) { g.commits[1].content = original + "image: z\n" },
+		"a quote without its pair":       func(g *falseGitea, _ *Return, _ string) { g.commits[1].content = "image: \"" + change.From + "\n" },
+		"a comment in the line":          func(g *falseGitea, _ *Return, _ string) { g.commits[1].content = "image: " + change.From + " # x\n" },
+		"an image in two lines":          func(g *falseGitea, _ *Return, _ string) { g.commits[1].content = "image:\n  " + change.From + "\n" },
+		"a second image in quotes":       func(g *falseGitea, _ *Return, _ string) { g.commits[1].content = original + "\"image\": z\n" },
+		"destination not in the history": func(g *falseGitea, _ *Return, _ string) { g.commits = g.commits[1:] },
+		"no token":                       func(_ *falseGitea, _ *Return, token string) { _ = os.Remove(token) },
+		"empty token":                    func(_ *falseGitea, _ *Return, token string) { _ = os.WriteFile(token, []byte("\n"), 0o600) },
 	}
 	for name, spoil := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -246,6 +264,83 @@ func TestWhatOnlyAPersonCanCorrectIsRefused(t *testing.T) {
 				t.Fatal("something was written")
 			}
 		})
+	}
+}
+
+func TestQuotesAroundTheImageAreKept(t *testing.T) {
+	for _, quote := range []string{`"`, "'"} {
+		server := healthy()
+		server.commits[1].content = withImage(quote + change.From + quote)
+		client, _ := newGitea(t, server)
+		if asked, err := client.Image(context.Background(), file); err != nil || asked != change.From {
+			t.Fatal(asked, err)
+		}
+		if _, err := client.Return(context.Background(), change); err != nil {
+			t.Fatal(err)
+		}
+		if server.content() != withImage(quote+change.To+quote) {
+			t.Fatalf("got:\n%s", server.content())
+		}
+	}
+}
+
+func TestAReturnNeverCrossesAnIrreversibleVersion(t *testing.T) {
+	marked := func(image, mark string) commit { return commit{"deploy: x\n", withImage(image) + mark + "\n"} }
+	plain := func(image string) commit { return commit{"deploy: x\n", withImage(image)} }
+	tests := map[string]struct {
+		commits []commit
+		crosses bool
+	}{
+		"the version itself":                   {[]commit{plain(change.To), marked(change.From, "irreversible: true")}, true},
+		"marked after it was published":        {[]commit{plain(change.To), plain(change.From), marked(change.From, "irreversible: true")}, true},
+		"with a comment":                       {[]commit{plain(change.To), marked(change.From, "irreversible: true  # new column")}, true},
+		"with a Windows line ending":           {[]commit{plain(change.To), marked(change.From, "irreversible: true\r")}, true},
+		"with a capital letter":                {[]commit{plain(change.To), marked(change.From, "irreversible:   True")}, true},
+		"with quotes in the name":              {[]commit{plain(change.To), marked(change.From, `"irreversible": true`)}, true},
+		"a value that nobody understands":      {[]commit{plain(change.To), marked(change.From, "irreversible: yes")}, true},
+		"a version that the controller missed": {[]commit{plain(change.To), marked("registry/api:1.5", "irreversible: true"), plain(change.From)}, true},
+		"marked as false":                      {[]commit{plain(change.To), marked(change.From, "irreversible: false # no")}, false},
+		"the destination changed the database": {[]commit{plain("registry/api:0"), marked(change.To, "irreversible: true"), plain(change.From)}, false},
+		"older than the destination":           {[]commit{marked("registry/api:0", "irreversible: true"), plain(change.To), plain(change.From)}, false},
+		"only the newest destination counts":   {[]commit{plain(change.To), marked("registry/api:1.5", "irreversible: true"), plain(change.To), plain(change.From)}, false},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			server := healthy()
+			server.commits = test.commits
+			client, _ := newGitea(t, server)
+			_, err := client.Return(context.Background(), change)
+			if test.crosses != errors.Is(err, ErrIrreversible) || (!test.crosses && err != nil) || test.crosses == (server.writes == 1) {
+				t.Fatalf("%v with %d writes", err, server.writes)
+			}
+		})
+	}
+}
+
+func TestAMarkThatArrivesDuringTheReturnStopsIt(t *testing.T) {
+	server := healthy()
+	server.beforeWrite = func() {
+		server.beforeWrite = nil
+		server.commits = append(server.commits, commit{"fix: mark\n", server.content() + "irreversible: true\n"})
+	}
+	client, _ := newGitea(t, server)
+	if _, err := client.Return(context.Background(), change); !errors.Is(err, ErrIrreversible) || server.writes != 0 {
+		t.Fatal(err, server.writes)
+	}
+}
+
+func TestTheSameVersionPublishedAgainIsNotUndoneByTheOldCheck(t *testing.T) {
+	server := healthy()
+	client, _ := newGitea(t, server)
+	if _, err := client.Return(context.Background(), change); err != nil {
+		t.Fatal(err)
+	}
+	server.Lock()
+	server.commits = append(server.commits, commit{"deploy: api 2\n", original})
+	server.Unlock()
+	made, err := client.Return(context.Background(), change)
+	if err != nil || made != "commit-2" || server.writes != 1 || server.content() != original {
+		t.Fatal(made, err, server.writes)
 	}
 }
 
