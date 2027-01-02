@@ -37,7 +37,9 @@ var (
 	repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	imageKey       = regexp.MustCompile(`(?m)^["']?image["']?[ \t]*:`)
 	imageLine      = regexp.MustCompile(`(?m)^image:[ \t]*(?:"([^"'\s]+)"|'([^"'\s]+)'|([^"'\s]+))[ \t]*\r?$`)
-	irreversible   = regexp.MustCompile(`(?m)^["']?irreversible["']?[ \t]*:[ \t]*([^\s#]*)`)
+	// imageLineRead also accepts what Argo CD accepted in the past, such as a comment, because an old file is never written.
+	imageLineRead = regexp.MustCompile(`(?m)^["']?image["']?[ \t]*:[ \t]*["']?([^"'\s]+)["']?[ \t]*(?:[ \t]#.*)?\r?$`)
+	irreversible  = regexp.MustCompile(`(?m)^["']?irreversible["']?[ \t]*:[ \t]*([^\s#]*)`)
 )
 
 type Return struct {
@@ -115,23 +117,52 @@ func (g *Gitea) Image(ctx context.Context, path string) (string, error) {
 
 // canReach reads the history because a version may have changed the database while the controller was stopped.
 func (g *Gitea) canReach(ctx context.Context, change Return) error {
-	commits, err := g.history(ctx, change.File)
+	commits, err := g.history(ctx, change.File, "")
 	if err != nil {
 		return err
 	}
-	for _, commit := range commits {
+	for position, commit := range commits {
 		file, err := g.read(ctx, change.File, commit.SHA)
 		if err != nil {
 			return err
 		}
-		if start, end, err := imageIn(file.Content); err == nil && string(file.Content[start:end]) == change.To {
-			return nil
+		if hadImage(file.Content, change.To) {
+			return g.checkOtherBranches(ctx, change.File, commit.SHA, commits[:position])
 		}
 		if changesDatabase(file.Content) {
 			return ErrIrreversible
 		}
 	}
 	return fmt.Errorf("%w: the last %d changes of %s do not have the version to return to", ErrRefused, len(commits), change.File)
+}
+
+// checkOtherBranches reads what the destination does not contain, because after a merge the order of the dates hides it.
+func (g *Gitea) checkOtherBranches(ctx context.Context, path, destination string, seen []storedCommit) error {
+	commits, err := g.history(ctx, path, destination)
+	if err != nil {
+		return err
+	}
+	if len(commits) >= commitsSearch {
+		return fmt.Errorf("%w: %s changed too many times after the version to return to", ErrRefused, path)
+	}
+	for _, commit := range commits {
+		if slices.ContainsFunc(seen, func(other storedCommit) bool { return other.SHA == commit.SHA }) {
+			continue
+		}
+		file, err := g.read(ctx, path, commit.SHA)
+		if err != nil {
+			return err
+		}
+		if changesDatabase(file.Content) {
+			return ErrIrreversible
+		}
+	}
+	return nil
+}
+
+func hadImage(content []byte, image string) bool {
+	lines := imageLineRead.FindAllSubmatch(content, -1)
+	return len(lines) == 1 && string(lines[0][1]) == image
 }
 
 func imageIn(content []byte) (start, end int, err error) {
@@ -159,7 +190,7 @@ func changesDatabase(content []byte) bool {
 
 // Find answers an empty text when no commit carries the check.
 func (g *Gitea) Find(ctx context.Context, file, check string) (string, error) {
-	commits, err := g.history(ctx, file)
+	commits, err := g.history(ctx, file, "")
 	if err != nil {
 		return "", err
 	}
@@ -178,8 +209,12 @@ type storedCommit struct {
 	} `json:"commit"`
 }
 
-func (g *Gitea) history(ctx context.Context, file string) ([]storedCommit, error) {
+// history leaves out the commits that the one in without contains.
+func (g *Gitea) history(ctx context.Context, file, without string) ([]storedCommit, error) {
 	query := url.Values{"sha": {branch}, "path": {file}, "limit": {fmt.Sprint(commitsSearch)}, "stat": {"false"}, "files": {"false"}, "verification": {"false"}}
+	if without != "" {
+		query.Set("not", without)
+	}
 	var commits []storedCommit
 	_, err := g.call(ctx, http.MethodGet, "/commits?"+query.Encode(), nil, &commits)
 	return commits, err

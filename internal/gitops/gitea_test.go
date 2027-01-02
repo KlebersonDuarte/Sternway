@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,8 @@ type falseGitea struct {
 	afterWrite  func(http.ResponseWriter) bool
 	down        bool
 	writes      int
+	// missing has the older commits that a commit of a merged branch does not contain.
+	missing map[int][]int
 }
 
 func (g *falseGitea) content() string { return g.commits[len(g.commits)-1].content }
@@ -61,7 +64,15 @@ func (g *falseGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"sha": g.sha(), "encoding": "base64", "content": []byte(content)})
 	case r.Method == http.MethodGet && r.URL.Path == repository+"/commits" && r.URL.Query().Get("path") == file:
 		var list []map[string]any
-		for i := len(g.commits) - 1; i >= 0; i-- {
+		without := -1
+		if _, err := fmt.Sscanf(r.URL.Query().Get("not"), "commit-%d", &without); err != nil && r.URL.Query().Has("not") {
+			refuse(http.StatusNotFound, "object does not exist")
+			return
+		}
+		for i := len(g.commits) - 1; i >= 0 && len(list) < commitsSearch; i-- {
+			if i <= without && !slices.Contains(g.missing[without], i) {
+				continue
+			}
 			list = append(list, map[string]any{"sha": fmt.Sprintf("commit-%d", i), "commit": map[string]string{"message": g.commits[i].message}})
 		}
 		_ = json.NewEncoder(w).Encode(list)
@@ -314,6 +325,52 @@ func TestAReturnNeverCrossesAnIrreversibleVersion(t *testing.T) {
 				t.Fatalf("%v with %d writes", err, server.writes)
 			}
 		})
+	}
+}
+
+func TestAMergedBranchDoesNotHideAnIrreversibleVersion(t *testing.T) {
+	old := commit{"feat: more copies\n", withImage(change.To) + "replicas: 3\n"}
+	merge := commit{"Merge pull request\n", original + "replicas: 3\n"}
+	for name, mark := range map[string]string{"marked": "irreversible: true\n", "not marked": ""} {
+		t.Run(name, func(t *testing.T) {
+			server := healthy()
+			hidden := commit{"deploy: api 1.5\n", withImage("registry/api:1.5") + mark}
+			server.commits = []commit{server.commits[0], hidden, server.commits[1], old, merge}
+			server.missing = map[int][]int{3: {1, 2}}
+			client, _ := newGitea(t, server)
+			_, err := client.Return(context.Background(), change)
+			if crosses := mark != ""; crosses != errors.Is(err, ErrIrreversible) || crosses == (server.writes == 1) {
+				t.Fatalf("%v with %d writes", err, server.writes)
+			}
+		})
+	}
+}
+
+func TestAHistoryTooLongToReadIsRefused(t *testing.T) {
+	server := healthy()
+	var hidden []int
+	for range commitsSearch {
+		hidden = append(hidden, len(server.commits))
+		server.commits = append(server.commits, commit{"deploy: x\n", original})
+	}
+	server.commits = append(server.commits, commit{"feat: old branch\n", withImage(change.To)}, commit{"Merge pull request\n", original})
+	server.missing = map[int][]int{len(server.commits) - 2: hidden}
+	client, _ := newGitea(t, server)
+	if _, err := client.Return(context.Background(), change); !errors.Is(err, ErrRefused) || server.writes != 0 {
+		t.Fatal(err, server.writes)
+	}
+}
+
+func TestAnOldImageLineIsUnderstood(t *testing.T) {
+	for _, line := range []string{"image: %s  # first version", `image: "%s"`, `"image": %s`, "image : '%s' # x", "image: %s\r"} {
+		for _, mark := range []string{"", "irreversible: true\n"} {
+			server := healthy()
+			server.commits[0].content = strings.Replace(original, "image: "+change.From, fmt.Sprintf(line, change.To), 1) + mark
+			client, _ := newGitea(t, server)
+			if _, err := client.Return(context.Background(), change); err != nil || server.writes != 1 {
+				t.Errorf("%q with %q: %v", line, mark, err)
+			}
+		}
 	}
 }
 
