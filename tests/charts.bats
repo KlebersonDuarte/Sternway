@@ -81,6 +81,13 @@ database() { run helm template shop-database "$charts/postgres" --values "$envir
   jq -e '.uid == "versions" and .editable == false' "$charts/observation/dashboards/versions.json"
 }
 
+@test "the dashboard paints every version that the controller judged bad" {
+  track=$(jq -r '.panels[] | select(.id == 2) | .targets[0].expr' "$charts/observation/dashboards/versions.json")
+  reasons=$(sed -n '/^func wasBad/,/^}/p' "$BATS_TEST_DIRNAME/../internal/controller/returns.go" | grep slices.Contains | grep -o 'verdict\.[A-Z][A-Za-z]*' | sed 's/verdict\.//' | grep -vx Reason)
+  [ "$(wc -w <<<"$reasons")" -ge 4 ]
+  for reason in $reasons; do grep -qw "$reason" <<<"$track"; done
+}
+
 @test "the installed dashboard includes its header" {
   run helm template observation "$charts/observation" --namespace observation --values "$environment/observation.yaml"
   [ "$status" -eq 0 ]

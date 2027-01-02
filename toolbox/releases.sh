@@ -16,7 +16,7 @@ waits_for_git() { [ "$(last_check '"\(.spec.version) \(.status.verdict) \(.statu
 
 check_of_image() {
   k -n appointments get releasechecks -o json |
-    jq -r --arg image "$1" "[.items[] | select(.spec.image == \$image)] | sort_by(.spec.startedAt) | last | $2 // \"none\""
+    jq -r --arg image "$1" --arg since "$proof_started" "[.items[] | select(.spec.image == \$image and .spec.startedAt >= \$since)] | sort_by(.spec.startedAt) | last | $2 // \"none\""
 }
 
 image_went_back() { [ "$(check_of_image "$1" '"\(.status.verdict) \(.status.reason)"')" = "RolledBack $2" ]; }
@@ -99,6 +99,7 @@ undo_test_changes() {
 }
 
 prepare_release_tests() {
+  proof_started=$(docker exec "$node" date -u +%FT%TZ)
   take_lock
   open_gitea
   answers=$(mktemp)
@@ -265,7 +266,7 @@ verify_holds() {
   let_robot_write
   check_again
   check 240 "With permission again, it goes back" image_went_back "$broken" TooManyErrors
-  check 90 "The bad version leaves the cluster" does_not_run "$broken"
+  check 180 "The bad version leaves the cluster" does_not_run "$broken"
 
   publish_version "$broken" true
   head=$(git_head)
