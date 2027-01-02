@@ -87,6 +87,8 @@ type Progress struct {
 	Readings int32 `json:"readings,omitempty"`
 	// +optional
 	BadReadings int32 `json:"badReadings,omitempty"`
+	// +optional
+	LastBadReading *metav1.Time `json:"lastBadReading,omitempty"`
 }
 
 // +kubebuilder:object:root=true

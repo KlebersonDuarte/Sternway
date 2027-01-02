@@ -288,6 +288,7 @@ func question(policy *v1alpha1.ReleasePolicy, checks []v1alpha1.ReleaseCheck, st
 		SinceStart: sinceStart,
 		SinceLast:  sinceLast,
 		SinceWarm:  sinceWarm,
+		Enough:     limitsOf(policy).MinimumRequests,
 	}
 	if approved := lastApproved(checks); approved >= 0 {
 		version := versionOf(&checks[approved])

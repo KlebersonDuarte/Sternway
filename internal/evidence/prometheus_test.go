@@ -21,6 +21,7 @@ var (
 		SinceLast:   15 * time.Second,
 		Approved:    &approved,
 		ApprovedEnd: started,
+		Enough:      50,
 	}
 )
 
@@ -115,8 +116,9 @@ func TestFewRecentRequestsAreJudgedInALongerWindow(t *testing.T) {
 		withWarmUp bool
 	}{
 		"enough in the last seconds":   {map[string]string{"15s": "75"}, "[15s]", false},
-		"enough since it is warm":      {map[string]string{"15s": "3", "180s": "36"}, "[180s]", false},
-		"enough only since it started": {map[string]string{"15s": "3", "180s": "19"}, "[240s]", true},
+		"enough in the last minute":    {map[string]string{"15s": "5", "30s": "10", "60s": "20"}, "[60s]", false},
+		"enough since it is warm":      {map[string]string{"15s": "3", "30s": "6", "60s": "12", "120s": "19", "180s": "36"}, "[180s]", false},
+		"enough only since it started": {map[string]string{"15s": "3", "30s": "6", "60s": "12", "120s": "15", "180s": "19"}, "[240s]", true},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {

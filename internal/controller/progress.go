@@ -34,6 +34,7 @@ func stateOf(check *v1alpha1.ReleaseCheck, now time.Time) verdict.State {
 		SlowReadings:           int(progress.SlowReadings),
 		Readings:               int(progress.Readings),
 		BadReadings:            int(progress.BadReadings),
+		LastBadReading:         timeOf(progress.LastBadReading),
 	}
 }
 
@@ -52,6 +53,7 @@ func progressOf(state verdict.State) *v1alpha1.Progress {
 		SlowReadings:           int32(state.SlowReadings),
 		Readings:               int32(state.Readings),
 		BadReadings:            int32(state.BadReadings),
+		LastBadReading:         optionalTime(state.LastBadReading),
 	}
 }
 

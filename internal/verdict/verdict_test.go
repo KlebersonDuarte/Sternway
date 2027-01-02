@@ -305,6 +305,25 @@ func TestTheWarmUpIsNotInTheWindowOfTheTimes(t *testing.T) {
 	}
 }
 
+func measuredIn(window time.Duration) func(*Reading) {
+	return func(r *Reading) { r.Evidence.Window = window }
+}
+
+func TestTheSameBadRequestsNeverCountTwice(t *testing.T) {
+	sinceStart := func(after time.Duration) Reading { return at(with(errorPercent(10), measuredIn(after)), after) }
+	var overlapping []Reading
+	for after := interval; after <= 10*time.Minute; after += interval {
+		overlapping = append(overlapping, sinceStart(after))
+	}
+	if decision, after := run(t, overlapping); decision.Verdict != Held || decision.Reason != NotEnoughRequests || after != interval+limits.EvidenceWithin {
+		t.Fatalf("got %s %s after %s", decision.Verdict, decision.Reason, after)
+	}
+	separate := []Reading{sinceStart(interval), sinceStart(2 * interval), at(with(errorPercent(10), measuredIn(2*interval)), 3*interval)}
+	if decision, _ := run(t, separate); decision.Reason != TooManyErrors {
+		t.Fatalf("got %s %s", decision.Verdict, decision.Reason)
+	}
+}
+
 func TestMessagesCarryTheNumbers(t *testing.T) {
 	decision, _ := run(t, repeat(with(errorPercent(38.04)), 5))
 	if !strings.Contains(decision.Message, "38.0%") || !strings.Contains(decision.Message, "limit is 5%") {

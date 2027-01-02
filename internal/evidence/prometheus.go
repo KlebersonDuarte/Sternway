@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,6 +43,7 @@ type Question struct {
 	SinceStart  time.Duration
 	SinceLast   time.Duration
 	SinceWarm   time.Duration
+	Enough      float64
 	Approved    *Version
 	ApprovedEnd time.Time
 }
@@ -82,7 +84,7 @@ func (p *Prometheus) Read(ctx context.Context, question Question) (*verdict.Evid
 	if err != nil || recent == nil {
 		return nil, err
 	}
-	evidence := &verdict.Evidence{Requests: requests, Now: *recent, WithWarmUp: window == question.SinceStart && window != question.SinceLast}
+	evidence := &verdict.Evidence{Requests: requests, Now: *recent, Window: window, WithWarmUp: window > question.SinceWarm && window != question.SinceLast}
 	if question.Approved != nil {
 		if evidence.Before, err = p.before(ctx, question); err != nil {
 			return nil, err
@@ -105,19 +107,29 @@ func (p *Prometheus) noRequests(ctx context.Context, question Question, selector
 
 // window is the shortest one with enough requests, because one error in three is not a percentage.
 func (p *Prometheus) window(ctx context.Context, question Question, selector string) (time.Duration, error) {
-	for _, window := range []time.Duration{question.SinceLast, question.SinceWarm} {
-		if window == 0 {
-			continue
-		}
+	enough := min(question.Enough, enoughToTell)
+	for _, window := range question.windows() {
 		requests, err := p.count(ctx, question.Names, selector, window, time.Time{})
 		if err != nil {
 			return 0, err
 		}
-		if requests >= enoughToTell {
+		if requests >= enough {
 			return window, nil
 		}
 	}
 	return question.SinceStart, nil
+}
+
+func (q Question) windows() []time.Duration {
+	var windows []time.Duration
+	for window := q.SinceLast; window > 0 && window < q.SinceStart; window *= 2 {
+		windows = append(windows, window)
+	}
+	if q.SinceWarm > q.SinceLast {
+		windows = append(windows, q.SinceWarm)
+	}
+	slices.Sort(windows)
+	return slices.Compact(windows)
 }
 
 // before also looks at the last moments of the approved version, because a failure from outside may have started in them.

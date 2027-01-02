@@ -40,6 +40,7 @@ func (r *Releases) copies(ctx context.Context, deployment *appsv1.Deployment) (v
 				copies.Detail = condition.Message
 			}
 		}
+		waitsForImage = waitsForImage || firstStepWaits(pod)
 		for _, container := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
 			copies.Restarts = max(copies.Restarts, int(container.RestartCount))
 			if started := lastStart(container); started.After(copies.LastStart) {
@@ -58,6 +59,12 @@ func (r *Releases) copies(ctx context.Context, deployment *appsv1.Deployment) (v
 	copies.ImagePending = waitsForImage && copies.LastStart.IsZero()
 	copies.Detail = shorten(copies.Detail)
 	return copies, nil
+}
+
+// firstStepWaits is true while nothing of the pod ran: with init containers, a download appears as PodInitializing.
+func firstStepWaits(pod corev1.Pod) bool {
+	steps := pod.Status.InitContainerStatuses
+	return len(steps) > 0 && steps[0].State.Waiting != nil && steps[0].State.Waiting.Reason == "PodInitializing"
 }
 
 func imageDoesNotExist(waiting *corev1.ContainerStateWaiting) bool {

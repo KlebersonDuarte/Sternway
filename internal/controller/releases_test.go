@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -279,6 +280,27 @@ func TestARestartContinuesFromTheRecordedTime(t *testing.T) {
 	}
 }
 
+func TestEveryPartOfTheStateSurvivesARestart(t *testing.T) {
+	var state verdict.State
+	fields := reflect.ValueOf(&state).Elem()
+	for i := range fields.NumField() {
+		switch field := fields.Field(i); field.Interface().(type) {
+		case time.Time:
+			field.Set(reflect.ValueOf(noon.Add(time.Duration(i) * time.Minute)))
+		case int:
+			field.SetInt(int64(i + 1))
+		case bool:
+			field.SetBool(true)
+		default:
+			t.Fatalf("%s has a type that this test does not know", fields.Type().Field(i).Name)
+		}
+	}
+	check := &v1alpha1.ReleaseCheck{Status: v1alpha1.ReleaseCheckStatus{Progress: progressOf(state)}}
+	if restored := stateOf(check, noon); restored != state {
+		t.Fatalf("got %+v, want %+v", restored, state)
+	}
+}
+
 func TestACheckWithoutStatusContinues(t *testing.T) {
 	w := newWorld(t)
 	w.reconcile()
@@ -378,6 +400,12 @@ func TestProblemsOfTheCopiesAreExplained(t *testing.T) {
 			"Held", "ImagePending", "429"},
 		"image that is still arriving": {corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "web", State: waiting("ContainerCreating", "")}}},
 			"Held", "ImagePending", "No copy started"},
+		"image that is still arriving, with a step before": {corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{Name: "prepare", State: waiting("PodInitializing", "")}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "web", State: waiting("PodInitializing", "")}}},
+			"Held", "ImagePending", "No copy started"},
+		"step before with a wrong setting": {corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{Name: "prepare", State: waiting("CreateContainerConfigError", "secret not found")}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "web", State: waiting("PodInitializing", "")}}},
+			"Rejected", "CopiesNotReady", "CreateContainerConfigError"},
+		"step before that never ends": {corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{Name: "prepare", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(noon)}}}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "web", State: waiting("PodInitializing", "")}}},
+			"Rejected", "CopiesNotReady", "not ready in 3m0s"},
 		"image with an invalid name": {corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "web", State: waiting("InvalidImageName", "")}}},
 			"Rejected", "ImageNotDownloaded", "InvalidImageName"},
 		"copy that runs and is never ready": {corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "web", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(noon)}}}, {Name: "other", State: waiting("ContainerCreating", "")}}},

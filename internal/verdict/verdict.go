@@ -71,6 +71,8 @@ type Evidence struct {
 	Requests float64
 	Now      Measurement
 	Before   *Measurement
+	// Window is how long before the reading Now started to be measured.
+	Window time.Duration
 	// WithWarmUp is true when few recent requests made Now include the first ones, which are slower.
 	WithWarmUp bool
 }
@@ -114,6 +116,7 @@ type State struct {
 	SlowReadings           int
 	Readings               int
 	BadReadings            int
+	LastBadReading         time.Time
 }
 
 type Decision struct {
@@ -217,6 +220,9 @@ func count(state State, reading Reading, limits Limits) (State, bool) {
 	warm := reading.Copies.Ready && !state.ReadySince.IsZero() && reading.At.Sub(state.ReadySince) >= limits.WarmUp+shortestWindow
 	errors := enough && reading.Evidence.Now.ErrorPercent > limits.ErrorPercent
 	slow := enough && warm && !reading.Evidence.WithWarmUp && reading.Evidence.Now.Time95 > limits.Slow
+	if (errors || slow) && reading.At.Add(-reading.Evidence.Window).Before(state.LastBadReading) {
+		return state, enough // The same bad requests would count twice.
+	}
 	state.ErrorReadings = inARow(state.ErrorReadings, errors)
 	state.SlowReadings = inARow(state.SlowReadings, slow)
 	if enough {
@@ -224,6 +230,7 @@ func count(state State, reading Reading, limits Limits) (State, bool) {
 	}
 	if errors || slow {
 		state.BadReadings++
+		state.LastBadReading = reading.At
 	}
 	return state, enough
 }
@@ -292,6 +299,9 @@ func judge(state State, reading Reading, limits Limits, enough bool) (State, Dec
 	evidence := reading.Evidence
 	suspicious := state.ErrorReadings > 0 || state.SlowReadings > 0
 	observed := reading.At.Sub(state.ReadySince)
+	if suspicious && reading.At.Sub(state.LastBadReading) >= limits.EvidenceWithin {
+		return state, Decision{Held, NotEnoughRequests, "After a bad reading, too few requests arrived to confirm it or to forget it."}
+	}
 	if observed < limits.ObserveFor || suspicious || (!enough && observed < limits.EvidenceWithin) {
 		return state, Decision{Observing, Measuring, fmt.Sprintf("%.0f requests measured.", evidence.Requests)}
 	}
