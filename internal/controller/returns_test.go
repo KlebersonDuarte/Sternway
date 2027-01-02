@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	appsv1 "k8s.io/api/apps/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/KlebersonDuarte/Sternway/api/v1alpha1"
@@ -662,6 +663,59 @@ func TestTheReturnTurnedOffInTheMiddle(t *testing.T) {
 	if len(w.git.commits) != 0 || ptr(w.newest()).Returning() {
 		t.Fatal("the return continued")
 	}
+}
+
+func TestTheReturnTurnedOffBeforeItsCommitWasConfirmed(t *testing.T) {
+	for name, delivered := range map[string]bool{"the cluster already returned": true, "the cluster is late": false} {
+		t.Run(name, func(t *testing.T) {
+			w := newReturningWorld(t)
+			w.approve("1.0.0")
+			w.git.lost = true
+			w.numbers.errorPercent = 38
+			w.publishInGit("2.0.0")
+			w.reconcile()
+			w.now = w.now.Add(betweenReadings)
+			w.reconcile()
+			w.changePolicy(func(policy *v1alpha1.ReleasePolicy) { policy.Spec.Rollback = nil })
+			if delivered {
+				w.deliver()
+			}
+			w.pass(time.Minute)
+			if rollback := w.checks()[1].Status.Rollback; rollback.Problem != turnedOff || rollback.FinishedAt == nil || len(w.git.commits) != 1 {
+				t.Fatalf("%+v", rollback)
+			}
+		})
+	}
+}
+
+type failsToCreate struct {
+	client.Client
+	failures int
+}
+
+func (c *failsToCreate) Create(ctx context.Context, object client.Object, options ...client.CreateOption) error {
+	if c.failures > 0 {
+		c.failures--
+		return errors.New("the controller died")
+	}
+	return c.Client.Create(ctx, object, options...)
+}
+
+func TestAVersionThatReturnsAfterTheNextCheckWasNotCreatedIsChecked(t *testing.T) {
+	w := newReturningWorld(t)
+	w.approve("1.0.0")
+	w.numbers.errorPercent = 38
+	w.publishInGit("2.0.0")
+	w.reconcile()
+	w.releases.Client = &failsToCreate{Client: w.client, failures: 1}
+	w.publishInGit("3.0.0")
+	if _, err := w.releases.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKey{Namespace: namespace, Name: "api"}}); err == nil {
+		t.Fatal("the check was created")
+	}
+	w.expect("1.0.0 Passed, 2.0.0 Superseded")
+	w.publishInGit("2.0.0")
+	w.pass(time.Minute)
+	w.expect("1.0.0 Passed, 2.0.0 Superseded, 2.0.0 RolledBack")
 }
 
 func TestTheDestinationSurvivesALongHistory(t *testing.T) {

@@ -23,6 +23,7 @@ const (
 	returnedVerdict = v1alpha1.Verdict(verdict.RolledBack)
 
 	anotherVersionFirst = "Another version arrived first."
+	turnedOff           = "The automatic return was turned off before its commit was confirmed."
 	notConfirmed        = "Git did not answer, so the commit of the return was not confirmed."
 )
 
@@ -97,6 +98,7 @@ func returnOf(previous *v1alpha1.ReleaseCheck, image string) string {
 }
 
 // mustCheckAgain decides about a version that continues in the cluster after the end of its check.
+// A superseded one is only there when the application returned or when the next check was never created.
 func (r *Releases) mustCheckAgain(ctx context.Context, policy *v1alpha1.ReleasePolicy, check *v1alpha1.ReleaseCheck) bool {
 	status := check.Status
 	switch {
@@ -104,7 +106,7 @@ func (r *Releases) mustCheckAgain(ctx context.Context, policy *v1alpha1.ReleaseP
 		return false
 	case status.Verdict == v1alpha1.Verdict(verdict.Held):
 		return check.Annotations[recheckAnnotation] != ""
-	case status.Reason == string(verdict.ApplicationRemoved):
+	case status.Verdict == v1alpha1.Verdict(verdict.Superseded):
 		return true
 	}
 	return status.Rollback != nil && r.gitAsksFor(ctx, policy, check)
@@ -126,7 +128,7 @@ func (r *Releases) gitAsksFor(ctx context.Context, policy *v1alpha1.ReleasePolic
 func (r *Releases) goBack(ctx context.Context, policy *v1alpha1.ReleasePolicy, check *v1alpha1.ReleaseCheck, now time.Time) (ctrl.Result, error) {
 	rollback := check.Status.Rollback
 	if policy.Spec.Rollback == nil {
-		return ctrl.Result{RequeueAfter: betweenVisits}, r.finishReturn(ctx, check, "", "The automatic return was turned off.", now)
+		return ctrl.Result{RequeueAfter: betweenVisits}, r.finishReturn(ctx, check, "", turnedOff, now)
 	}
 	commit, err := r.Git.Return(ctx, gitops.Return{
 		File:        policy.Spec.Rollback.File,
@@ -182,7 +184,7 @@ func (r *Releases) stopReturning(ctx context.Context, policy *v1alpha1.ReleasePo
 
 func (r *Releases) searchReturn(ctx context.Context, policy *v1alpha1.ReleasePolicy, check *v1alpha1.ReleaseCheck) (commit, problem string) {
 	if policy.Spec.Rollback == nil {
-		return "", anotherVersionFirst
+		return "", turnedOff
 	}
 	commit, err := r.Git.Find(ctx, policy.Spec.Rollback.File, identifierOf(check))
 	if err != nil {
