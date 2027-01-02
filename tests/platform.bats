@@ -300,15 +300,17 @@ write_by_hand_and_update() {
   with_git_server
   second="example.com/shop:1.1.0@sha256:$(printf '%064d' 2)"
   with_functions 'push_platform initial'
-  for lines in "image: \"$second\"" "image: '$second'" "image:   $second" "image: $second"$'\r' "image: $second # new"$'\n'"irreversible: false"; do
-    write_by_hand_and_update "$lines"
+  for content in "image: \"$second\"" "image: '$second'" "image:   $second" "image: $second"$'\r' "image: $second # new"$'\n'"irreversible: false"; do
+    write_by_hand_and_update "$content"
     [ "$status" -eq 0 ]
     [[ "$(in_git environments/local/shop.yaml)" == "image: $second"$'\n'"replicas: 2" ]]
   done
-  write_by_hand_and_update "image:"$'\n'"  $second"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"was not understood"* ]]
-  [[ "$(in_git environments/local/shop.yaml)" == "image:"$'\n'"  $second" ]]
+  for content in "image:"$'\n'"  $second" "\"image\": $second"$'\n'"irreversible: true" "image : $second"$'\n'"irreversible: true"; do
+    write_by_hand_and_update "$content"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"was not understood"* ]]
+    [[ "$(in_git environments/local/shop.yaml)" == "$content" ]]
+  done
 }
 
 @test "the mark of a version that changed the database follows the version" {

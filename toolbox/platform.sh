@@ -274,7 +274,7 @@ update_environments() {
   local copy=$1 file published irreversible
   while read -r file; do
     published="" irreversible=""
-    if grep -q '^image:' "$copy/$file" 2>/dev/null; then
+    if grep -qE "^[\"']?image[\"']?[[:space:]]*:" "$copy/$file" 2>/dev/null; then
       published=$(image_in_file "$copy/$file")
       irreversible=$(mark_in_file "$copy/$file")
       [ -n "$published" ] || fail "the image in $file was not understood in Git, so nothing was changed."
