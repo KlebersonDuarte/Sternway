@@ -6,6 +6,7 @@
   "properties": {
     "global": { "type": "object" },
     "image": { "type": "string", "pattern": "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+:[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?@sha256:[a-f0-9]{64}$" },
+    "irreversible": { "type": "boolean" },
     "host": { "type": "string", "pattern": "^[a-z0-9-]+\\.localhost$" },
     "replicas": { "type": "integer", "minimum": 1, "maximum": 5 },
     "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
@@ -26,6 +27,12 @@
       "additionalProperties": false,
       "properties": {
         "dependsOn": { "type": "array", "items": { "type": "string" } },
+        "rollback": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["file"],
+          "properties": { "file": { "type": "string", "pattern": "^environments/" } }
+        },
         "limits": { "type": "object" },
         "measurements": { "type": "object" }
       }

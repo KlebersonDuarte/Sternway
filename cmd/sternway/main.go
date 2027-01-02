@@ -11,12 +11,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/KlebersonDuarte/sternway/internal/controller"
-	"github.com/KlebersonDuarte/sternway/internal/traffic"
+	"github.com/KlebersonDuarte/Sternway/internal/controller"
+	"github.com/KlebersonDuarte/Sternway/internal/traffic"
 )
 
 const usage = `Usage:
-  sternway controller --namespaces <names> --prometheus <address>
+  sternway controller --namespaces <names> --prometheus <address> --git <address> --repository <owner/name> --git-token-file <file>
   sternway traffic --url <address> [--host <name>] [--every 200ms] [--book-every 75]`
 
 func main() {
@@ -43,11 +43,17 @@ func runController(ctx context.Context, arguments []string, log *slog.Logger) {
 	flags := flag.NewFlagSet("controller", flag.ExitOnError)
 	namespaces := flags.String("namespaces", "", "namespaces of the applications, separated by commas")
 	prometheus := flags.String("prometheus", "", "address of Prometheus")
+	git := flags.String("git", "", "address of the Git server")
+	repository := flags.String("repository", "", "repository with the versions of the applications, like owner/name")
+	tokenFile := flags.String("git-token-file", "", "file with the token that writes in the repository")
 	_ = flags.Parse(arguments)
 
 	config := controller.Config{
 		Namespaces: strings.FieldsFunc(*namespaces, func(character rune) bool { return character == ',' }),
 		Prometheus: *prometheus,
+		Git:        *git,
+		Repository: *repository,
+		TokenFile:  *tokenFile,
 	}
 	if err := controller.Run(ctx, config, log); err != nil {
 		log.Error("the controller stopped", "reason", err)

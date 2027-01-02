@@ -8,6 +8,9 @@ spec:
   {{- with .dependsOn }}
   dependsOn: {{ toJson . }}
   {{- end }}
+  {{- with .rollback }}
+  rollback: {{- toYaml . | nindent 4 }}
+  {{- end }}
   {{- with .limits }}
   limits: {{- toYaml . | nindent 4 }}
   {{- end }}

@@ -18,9 +18,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/KlebersonDuarte/sternway/api/v1alpha1"
-	"github.com/KlebersonDuarte/sternway/internal/evidence"
-	"github.com/KlebersonDuarte/sternway/internal/verdict"
+	"github.com/KlebersonDuarte/Sternway/api/v1alpha1"
+	"github.com/KlebersonDuarte/Sternway/internal/evidence"
+	"github.com/KlebersonDuarte/Sternway/internal/verdict"
 )
 
 const namespace = "shop"
@@ -45,6 +45,7 @@ type world struct {
 	*testing.T
 	client   client.Client
 	numbers  *numbers
+	git      *falseGit
 	now      time.Time
 	releases *Releases
 }
@@ -77,7 +78,7 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) restart() {
-	w.releases = &Releases{Client: w.client, Evidence: w.numbers, Now: func() time.Time { return w.now }}
+	w.releases = &Releases{Client: w.client, Evidence: w.numbers, Git: w.git, Now: func() time.Time { return w.now }}
 }
 
 func selector(name string) *metav1.LabelSelector {

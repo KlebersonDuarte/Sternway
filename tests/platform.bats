@@ -157,7 +157,7 @@ with_functions() {
 @test "a Git that does not answer stops the command with a reason" {
   with_functions '
     prepare_cluster() { :; }; forget_interrupted_installs() { :; }; terraform_apply() { :; }; open_gitea() { :; }
-    ensure_operator() { :; }; ensure_repository() { :; }; load_sternway() { :; }; git() { return 128; }
+    ensure_operator() { :; }; ensure_repository() { :; }; ensure_robot() { :; }; load_sternway() { :; }; git() { return 128; }
     wait_for_applications() { echo waited; }
     up'
   [ "$status" -ne 0 ]
@@ -273,4 +273,108 @@ publish() {
   FAKE_CHECKS=$checks with_functions "$functions; recheck other"
   [ "$status" -eq 1 ]
   ! grep -q delete "$CALLS"
+}
+
+@test "the mark of a version that changed the database follows the version" {
+  with_git_server
+  with_functions 'push_platform initial'
+  second="example.com/shop:1.1.0@sha256:$(printf '%064d' 2)"
+  publish shop "$second" --irreversible
+  [ "$status" -eq 0 ]
+  [[ "$(in_git environments/local/shop.yaml)" == "image: $second"$'\n'"irreversible: true"$'\n'"replicas: 2" ]]
+
+  echo 'host: shop.localhost' >>"$STERNWAY_WORK/environments/local/shop.yaml"
+  with_functions 'push_platform update'
+  [[ "$(in_git environments/local/shop.yaml)" == "image: $second"$'\n'"irreversible: true"$'\n'*"host: shop.localhost" ]]
+
+  publish shop "example.com/shop:1.2.0@sha256:$(printf '%064d' 3)"
+  ! in_git environments/local/shop.yaml | grep -q irreversible
+  publish shop "$second" --irreversivel
+  [ "$status" -eq 1 ]
+}
+
+someone_is_faster() {
+  mkdir -p "$BATS_TEST_TMPDIR/hooks"
+  cat >"$BATS_TEST_TMPDIR/hooks/pre-push" <<HOOK
+#!/usr/bin/env bash
+unset GIT_DIR
+[ ! -f "$BATS_TEST_TMPDIR/done" ] || exit 0
+touch "$BATS_TEST_TMPDIR/done"
+git clone -q "$server" "$BATS_TEST_TMPDIR/other"
+cd "$BATS_TEST_TMPDIR/other"
+$1
+git -c user.name=other -c user.email=other@example.com commit -qam other
+git push -q --no-verify origin HEAD:main
+HOOK
+  chmod +x "$BATS_TEST_TMPDIR/hooks/pre-push"
+  git config --global core.hooksPath "$BATS_TEST_TMPDIR/hooks"
+}
+
+@test "publishing at the same moment as another change keeps both" {
+  with_git_server
+  with_functions 'push_platform initial'
+  someone_is_faster "echo 'port: 1' >>environments/local/shop.yaml"
+  publish shop "example.com/shop:1.1.0@sha256:$(printf '%064d' 2)"
+  [ "$status" -eq 0 ]
+  [[ "$(in_git environments/local/shop.yaml)" == "image: example.com/shop:1.1.0@"*"port: 1" ]]
+}
+
+@test "an update at the same moment as a return keeps the version that returned" {
+  with_git_server
+  with_functions 'push_platform initial'
+  publish shop "example.com/shop:1.1.0@sha256:$(printf '%064d' 2)"
+  someone_is_faster "sed -i 's|^image: .*|image: example.com/shop:1.0.0@sha256:$(printf '%064d' 1)|' environments/local/shop.yaml"
+  sed -i 's/^replicas: .*/replicas: 3/' "$STERNWAY_WORK/environments/local/shop.yaml"
+  with_functions 'push_platform update'
+  [ "$status" -eq 0 ]
+  [[ "$(in_git environments/local/shop.yaml)" == "image: example.com/shop:1.0.0@"*"replicas: 3" ]]
+}
+
+@test "a Git that refuses every change stops with a reason" {
+  with_git_server
+  with_functions 'push_platform initial'
+  printf '#!/bin/sh\nexit 1\n' >"$server/hooks/pre-receive"
+  chmod +x "$server/hooks/pre-receive"
+  with_functions 'sleep() { :; }; change_image_in_git shop "example.com/shop:1.1.0@sha256:'"$(printf '%064d' 2)"'"'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Git refused the change"* ]]
+}
+
+robot_functions='
+  gitea_curl() { echo "gitea $*" >>"$CALLS"; case "$*" in *@-*) cat >/dev/null ;; *DELETE*) return 1 ;; *"/users/sternway") [ -n "$FAKE_ROBOT" ] ;; *tokens*) echo "{\"sha1\":\"fresh\"}" ;; esac; }
+  robot_curl() { echo "robot $1" >>"$CALLS"; [ "$1" = good ] && echo "{\"permissions\":{\"push\":true}}"; }
+  k() { echo "k $*" >>"$CALLS"; case "$*" in *"get secret"*) [ -n "$FAKE_TOKEN" ] && printf %s "$FAKE_TOKEN" | base64 ;; *"create secret"*) echo "token $(cat)" >>"$CALLS" ;; esac; }'
+
+@test "the robot is created once and keeps a token that works" {
+  FAKE_ROBOT="" FAKE_TOKEN="" with_functions "$robot_functions; ensure_robot"
+  [ "$status" -eq 0 ]
+  grep -q "admin/users" "$CALLS"
+  grep -qx "token fresh" "$CALLS"
+  [[ "$output" != *fresh* ]]
+  : >"$CALLS"
+  FAKE_ROBOT=yes FAKE_TOKEN=good with_functions "$robot_functions; ensure_robot"
+  [ "$status" -eq 0 ]
+  ! grep -qE "admin/users|create secret|tokens" "$CALLS"
+}
+
+@test "an interrupted robot receives another token" {
+  for token in "" old; do
+    : >"$CALLS"
+    FAKE_ROBOT=yes FAKE_TOKEN=$token with_functions "$robot_functions; ensure_robot"
+    [ "$status" -eq 0 ]
+    ! grep -q "admin/users" "$CALLS"
+    grep -qx "token fresh" "$CALLS"
+  done
+}
+
+@test "the changes of the release tests can be undone" {
+  with_git_server
+  printf 'image: example.com/shop:1.0.0@sha256:%064d\nrelease:\n  dependsOn: [x]\n' 1 >"$STERNWAY_WORK/environments/local/appointments.yaml"
+  with_functions 'push_platform initial'
+  before=$(in_git environments/local/appointments.yaml)
+  with_functions 'source "${1%/*}/releases.sh"; test_limits "readySeconds: 90"; test_limits "readySeconds: 60"; set_in_git appointments "$ a replicas: 0"'
+  [ "$status" -eq 0 ]
+  [[ "$(in_git environments/local/appointments.yaml)" == *$'\n'"release:"$'\n'"  limits: {readySeconds: 60}"$'\n'"  dependsOn: [x]"$'\n'"replicas: 0" ]]
+  with_functions 'source "${1%/*}/releases.sh"; set_in_git appointments "/^replicas: /d"; set_in_git appointments "/^  limits: /d"'
+  [ "$(in_git environments/local/appointments.yaml)" = "$before" ]
 }

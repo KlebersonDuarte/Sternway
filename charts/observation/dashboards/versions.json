@@ -90,7 +90,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "label_replace(count by (version, digest) (up{application=\"$application\"} == 1), \"version\", \"$1…\", \"version\", \"(.{11}).+\")",
+          "expr": "label_replace((count by (version, digest) (up{application=\"$application\"} == 1) + 100 * ((0 * count by (version, digest) (up{application=\"$application\"} == 1) + time()) >= bool on (version, digest) (max by (version, digest) (sternway_release_check_started_seconds{app=\"$application\", verdict=~\"Rejected|RolledBack\"} @ end()) >= max by (version, digest) (sternway_release_check_started_seconds{app=\"$application\"} @ end())))) or count by (version, digest) (up{application=\"$application\"} == 1), \"version\", \"$1…\", \"version\", \"(.{11}).+\")",
           "legendFormat": "{{version}} {{digest}}",
           "datasource": {
             "type": "prometheus",
@@ -151,6 +151,31 @@
                   "text": " ",
                   "color": "#D9D4C5",
                   "index": 0
+                },
+                "101": {
+                  "text": "×1",
+                  "color": "#A8246B",
+                  "index": 6
+                },
+                "102": {
+                  "text": "×2",
+                  "color": "#A8246B",
+                  "index": 7
+                },
+                "103": {
+                  "text": "×3",
+                  "color": "#A8246B",
+                  "index": 8
+                },
+                "104": {
+                  "text": "×4",
+                  "color": "#A8246B",
+                  "index": 9
+                },
+                "105": {
+                  "text": "×5",
+                  "color": "#A8246B",
+                  "index": 10
                 }
               }
             }
@@ -443,7 +468,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(6, max by (check, version, digest, verdict, reason) (1000 * sternway_release_check_started_seconds{app=\"$application\"}))",
+          "expr": "topk(6, max by (check, version, digest, verdict, reason, returned_to) (1000 * sternway_release_check_started_seconds{app=\"$application\"}))",
           "legendFormat": "",
           "datasource": {
             "type": "prometheus",
@@ -545,6 +570,11 @@
                         "text": "Superseded",
                         "color": "#66727A",
                         "index": 4
+                      },
+                      "RolledBack": {
+                        "text": "Returned",
+                        "color": "#A8246B",
+                        "index": 5
                       }
                     }
                   }
@@ -631,10 +661,42 @@
                       "ApplicationRemoved": {
                         "text": "The application was removed",
                         "index": 15
+                      },
+                      "ReturnedVersionIsBad": {
+                        "text": "The version that returned is also bad",
+                        "index": 16
+                      },
+                      "NothingToReturnTo": {
+                        "text": "No approved version to return to",
+                        "index": 17
+                      },
+                      "ChangesDatabase": {
+                        "text": "It changed the database",
+                        "index": 18
+                      },
+                      "ReturnRefused": {
+                        "text": "Git refused the return",
+                        "index": 19
                       }
                     }
                   }
                 ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Returned to"
+            },
+            "properties": [
+              {
+                "id": "noValue",
+                "value": "—"
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 110
               }
             ]
           }
@@ -661,16 +723,18 @@
             "indexByName": {
               "version": 0,
               "verdict": 1,
+              "returned_to": 3,
               "reason": 2,
-              "Value": 3,
-              "digest": 4
+              "Value": 4,
+              "digest": 5
             },
             "renameByName": {
               "Value": "Started",
               "version": "Version",
               "digest": "Digest",
               "verdict": "Verdict",
-              "reason": "Reason"
+              "reason": "Reason",
+              "returned_to": "Returned to"
             }
           }
         }

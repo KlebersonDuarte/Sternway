@@ -10,9 +10,16 @@ type ReleaseCheckSpec struct {
 	Version    string      `json:"version"`
 	Digest     string      `json:"digest"`
 	StartedAt  metav1.Time `json:"startedAt"`
+
+	// The old versions may not understand the data after this one.
+	// +optional
+	Irreversible bool `json:"irreversible,omitempty"`
+	// Check of the rejected version that this one replaced.
+	// +optional
+	ReturnOf string `json:"returnOf,omitempty"`
 }
 
-// +kubebuilder:validation:Enum=Observing;Passed;Rejected;Held;Superseded
+// +kubebuilder:validation:Enum=Observing;Passed;Rejected;RolledBack;Held;Superseded
 type Verdict string
 
 type ReleaseCheckStatus struct {
@@ -27,7 +34,21 @@ type ReleaseCheckStatus struct {
 	// +optional
 	Evidence *Evidence `json:"evidence,omitempty"`
 	// +optional
+	Rollback *Rollback `json:"rollback,omitempty"`
+	// +optional
 	Progress *Progress `json:"progress,omitempty"`
+}
+
+type Rollback struct {
+	Version string      `json:"version"`
+	Image   string      `json:"image"`
+	Since   metav1.Time `json:"since"`
+	// +optional
+	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
+	// +optional
+	Commit string `json:"commit,omitempty"`
+	// +optional
+	Problem string `json:"problem,omitempty"`
 }
 
 type Evidence struct {
@@ -68,6 +89,7 @@ type Progress struct {
 // +kubebuilder:printcolumn:name="Requests",type=integer,JSONPath=`.status.evidence.requests`
 // +kubebuilder:printcolumn:name="Errors",type=string,JSONPath=`.status.evidence.errorPercent`
 // +kubebuilder:printcolumn:name="Time 95%",type=string,JSONPath=`.status.evidence.time95`
+// +kubebuilder:printcolumn:name="Returned to",type=string,JSONPath=`.status.rollback.version`
 // +kubebuilder:printcolumn:name="Started",type=date,JSONPath=`.spec.startedAt`
 // +kubebuilder:printcolumn:name="Message",type=string,JSONPath=`.status.message`,priority=1
 type ReleaseCheck struct {
@@ -80,6 +102,10 @@ type ReleaseCheck struct {
 
 func (c *ReleaseCheck) Open() bool {
 	return c.Status.FinishedAt == nil
+}
+
+func (c *ReleaseCheck) Returning() bool {
+	return c.Status.Rollback != nil && c.Status.Rollback.FinishedAt == nil
 }
 
 // +kubebuilder:object:root=true

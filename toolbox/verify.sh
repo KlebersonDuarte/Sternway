@@ -26,7 +26,7 @@ set_traefik_replicas_in_git() {
   git clone -q "http://127.0.0.1:3000/$repository.git" "$copy"
   sed -i "s/^          replicas: .*/          replicas: $replicas/" "$copy/platform/applications/traefik.yaml"
   git -C "$copy" -c user.name=operator -c user.email=operator@sternway.invalid commit -qam "test: use $replicas copies of Traefik"
-  git -C "$copy" push -q origin HEAD:main
+  git -C "$copy" push -q origin HEAD:main || { sleep 1; set_traefik_replicas_in_git "$replicas"; }
 }
 
 secret_is_absent_from_state() {
@@ -125,6 +125,21 @@ controller_has_only_its_permissions() {
     ! controller_may update releasepolicies.sternway.internal -n appointments && ! controller_may list pods -n gitea
 }
 
+robot_answer() {
+  local token
+  token=$(k -n sternway get secret sternway-git -o jsonpath='{.data.token}' | base64 -d)
+  printf 'header = "Authorization: token %s"\n' "$token" |
+    curl -s -o /dev/null -w '%{http_code}' --config - -H 'Content-Type: application/json' "$@"
+}
+
+robot_writes_only_versions() {
+  local content='{"branch":"main","message":"test","content":"eA=="}'
+  [ "$(robot_answer -d "$content" "$gitea_api/repos/$repository/contents/platform/robot.yaml")" = 403 ] &&
+    [ "$(robot_answer -d "$content" "$gitea_api/repos/$repository/contents/charts/robot.yaml")" = 403 ] &&
+    [ "$(robot_answer -d '{"name":"other"}' "$gitea_api/user/repos")" = 403 ] &&
+    [ "$(robot_answer -X DELETE "$gitea_api/repos/$repository/branch_protections/main")" = 403 ]
+}
+
 policy_is_refused() {
   ! k apply --dry-run=server -f - >/dev/null 2>&1 <<POLICY
 {"apiVersion":"sternway.internal/v1alpha1","kind":"ReleasePolicy","metadata":{"name":"wrong","namespace":"appointments"},"spec":{"deployment":"appointments",$1}}
@@ -138,6 +153,8 @@ wrong_policies_are_refused() {
     policy_is_refused '"limits":{"errorPercent":100}' &&
     policy_is_refused '"limits":{"observeSeconds":60,"warmUpSeconds":60}' &&
     policy_is_refused '"limits":{"observeSeconds":600}' &&
+    policy_is_refused '"rollback":{"file":"platform/images.yaml"}' &&
+    policy_is_refused '"rollback":{"file":"environments/../platform/images.yaml"}' &&
     policy_is_refused '"measurements":{"requests":"up} or vector(0"}'
 }
 
@@ -166,6 +183,7 @@ verify() {
   check 30 "Grafana runs only the Prometheus plugin" grafana_runs_one_plugin
 
   check 30 "The controller has only its permissions" controller_has_only_its_permissions
+  check 30 "In Git, the controller writes only in environments" robot_writes_only_versions
   check 30 "A policy with wrong limits is refused" wrong_policies_are_refused
   check 60 "The running version has a check" running_version_has_a_check
   check 60 "The verdicts reach Prometheus" verdicts_are_measured

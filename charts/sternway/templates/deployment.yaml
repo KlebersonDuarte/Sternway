@@ -21,6 +21,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -31,6 +32,9 @@ spec:
             - controller
             - --namespaces={{ join "," .Values.namespaces }}
             - --prometheus={{ .Values.prometheus.url }}
+            - --git={{ .Values.git.url }}
+            - --repository={{ .Values.git.repository }}
+            - --git-token-file=/etc/sternway/git/token
           ports:
             - name: metrics
               containerPort: 9100
@@ -51,6 +55,16 @@ spec:
             capabilities:
               drop: [ALL]
           resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: git-token
+              mountPath: /etc/sternway/git
+              readOnly: true
+      volumes:
+        - name: git-token
+          secret:
+            secretName: {{ .Values.git.tokenSecret }}
+            defaultMode: 0440
+            optional: true
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

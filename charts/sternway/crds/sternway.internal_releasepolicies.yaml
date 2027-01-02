@@ -26,6 +26,9 @@ spec:
     - jsonPath: .spec.limits.slowMilliseconds
       name: Slow ms
       type: integer
+    - jsonPath: .spec.rollback.file
+      name: Returns in
+      type: string
     - jsonPath: .spec.limits.observeSeconds
       name: Observe s
       type: integer
@@ -135,6 +138,18 @@ spec:
                     default: status
                     pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
                     type: string
+                type: object
+              rollback:
+                description: Without it, a rejected version waits for a person.
+                properties:
+                  file:
+                    description: File of the Git repository with the line "image:"
+                      of this application.
+                    maxLength: 200
+                    pattern: ^environments/[a-z0-9-]+(/[a-z0-9-]+)*\.yaml$
+                    type: string
+                required:
+                - file
                 type: object
             required:
             - deployment

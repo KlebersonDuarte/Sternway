@@ -10,7 +10,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/KlebersonDuarte/sternway/internal/verdict"
+	"github.com/KlebersonDuarte/Sternway/internal/verdict"
 )
 
 const longestDetail = 300

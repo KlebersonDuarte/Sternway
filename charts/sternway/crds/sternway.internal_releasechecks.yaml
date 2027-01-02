@@ -38,6 +38,9 @@ spec:
     - jsonPath: .status.evidence.time95
       name: Time 95%
       type: string
+    - jsonPath: .status.rollback.version
+      name: Returned to
+      type: string
     - jsonPath: .spec.startedAt
       name: Started
       type: date
@@ -74,7 +77,14 @@ spec:
                 type: string
               image:
                 type: string
+              irreversible:
+                description: The old versions may not understand the data after this
+                  one.
+                type: boolean
               policy:
+                type: string
+              returnOf:
+                description: Check of the rejected version that this one replaced.
                 type: string
               startedAt:
                 format: date-time
@@ -154,11 +164,33 @@ spec:
                 type: object
               reason:
                 type: string
+              rollback:
+                properties:
+                  commit:
+                    type: string
+                  finishedAt:
+                    format: date-time
+                    type: string
+                  image:
+                    type: string
+                  problem:
+                    type: string
+                  since:
+                    format: date-time
+                    type: string
+                  version:
+                    type: string
+                required:
+                - image
+                - since
+                - version
+                type: object
               verdict:
                 enum:
                 - Observing
                 - Passed
                 - Rejected
+                - RolledBack
                 - Held
                 - Superseded
                 type: string

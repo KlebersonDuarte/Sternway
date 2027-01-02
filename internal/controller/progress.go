@@ -7,8 +7,8 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/KlebersonDuarte/sternway/api/v1alpha1"
-	"github.com/KlebersonDuarte/sternway/internal/verdict"
+	"github.com/KlebersonDuarte/Sternway/api/v1alpha1"
+	"github.com/KlebersonDuarte/Sternway/internal/verdict"
 )
 
 func stateOf(check *v1alpha1.ReleaseCheck, now time.Time) verdict.State {

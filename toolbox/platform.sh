@@ -13,6 +13,7 @@ readonly minimum_memory_mb=4096
 readonly minimum_disk_mb=10240
 readonly gitea_api=http://127.0.0.1:3000/api/v1
 readonly repository=operator/platform
+readonly robot=sternway
 
 say() { printf '==> %s\n' "$*"; }
 
@@ -31,13 +32,16 @@ Usage: docker compose run --rm platform <command>
   down               remove the cluster, its data and its state
   stop               turn the cluster off and keep the data
   status             applications, addresses and memory
-  publish <application> <image>
-                     change the version of an application in Git
+  publish <application> <image> [--irreversible]
+                     change the version of an application in Git. With
+                     --irreversible, this version is never undone alone
   recheck <application>
                      check again a version that was held
   sync               send platform/ and charts/ to the Git server of the cluster
   verify             check the platform in the real cluster
-  verify verdicts    publish good and bad versions and check each verdict
+  verify returns     publish bad versions and check that each one goes back
+  verify holds       take away the database, the numbers and the permission,
+                     and check that nothing is undone
   password git       show the password of the user "operator"
   password argocd    show the password of the user "admin"
   kubectl <args>     run kubectl in this cluster only
@@ -180,9 +184,58 @@ ensure_repository() {
   gitea_curl -X POST -H 'Content-Type: application/json' -d '{"name":"platform"}' "$gitea_api/user/repos" >/dev/null
 }
 
+robot_curl() {
+  local token=$1
+  shift
+  printf 'header = "Authorization: token %s"\n' "$token" | curl -fsS --config - "$@"
+}
+
+robot_can_write() {
+  local token
+  token=$(k -n sternway get secret sternway-git -o jsonpath='{.data.token}' 2>/dev/null | base64 -d) || return 1
+  [ -n "$token" ] && robot_curl "$token" "$gitea_api/repos/$repository" 2>/dev/null | jq -e .permissions.push >/dev/null
+}
+
+protect_branch() {
+  local rule='{"rule_name":"main","enable_push":true,"enable_push_whitelist":true,"push_whitelist_usernames":["operator"],"unprotected_file_patterns":"environments/**"}'
+  local rules="$gitea_api/repos/$repository/branch_protections"
+  gitea_curl -X PATCH -H 'Content-Type: application/json' -d "$rule" "$rules/main" >/dev/null 2>&1 ||
+    gitea_curl -X POST -H 'Content-Type: application/json' -d "$rule" "$rules" >/dev/null
+}
+
+create_robot() {
+  jq -n --arg name "$robot" --arg password "$(head -c 32 /dev/urandom | base64)" \
+    '{username: $name, email: "\($name)@sternway.invalid", password: $password, must_change_password: false, restricted: true}' |
+    gitea_curl -X POST -H 'Content-Type: application/json' -d @- "$gitea_api/admin/users" >/dev/null
+}
+
+ensure_robot() {
+  local tokens="$gitea_api/users/$robot/tokens"
+  protect_branch
+  gitea_curl "$gitea_api/users/$robot" >/dev/null 2>&1 || create_robot
+  gitea_curl -X PUT -H 'Content-Type: application/json' -d '{"permission":"write"}' "$gitea_api/repos/$repository/collaborators/$robot" >/dev/null
+  robot_can_write && return
+  k get namespace sternway >/dev/null 2>&1 || k create namespace sternway >/dev/null
+  k -n sternway delete secret sternway-git --ignore-not-found >/dev/null
+  gitea_curl -X DELETE "$tokens/controller" >/dev/null 2>&1 || true
+  gitea_curl -X POST -H 'Content-Type: application/json' -d '{"name":"controller","scopes":["write:repository"]}' "$tokens" |
+    jq -jre .sha1 | k -n sternway create secret generic sternway-git --from-file=token=/dev/stdin >/dev/null
+}
+
+copy_repository() {
+  git clone -q "http://127.0.0.1:3000/$repository.git" "$1" 2>/dev/null || fail "the Git server of the cluster refused the copy of $repository."
+}
+
 commit_and_push() {
-  git -C "$1" -c user.name=operator -c user.email=operator@sternway.invalid commit -qm "$2"
-  git -C "$1" push -q origin HEAD:main
+  git -C "$1" -c user.name=operator -c user.email=operator@sternway.invalid commit -qm "$2" &&
+    git -C "$1" push -q origin HEAD:main 2>/dev/null
+}
+
+try_again() {
+  push_attempts=$((${push_attempts:-0} + 1))
+  [ "$push_attempts" -lt 5 ] || fail "Git refused the change $push_attempts times."
+  sleep 1
+  "$@"
 }
 
 sternway_image() {
@@ -200,19 +253,26 @@ load_sternway() {
   docker image rm "$image" >/dev/null
 }
 
+set_image() {
+  local file=$1 image=$2 irreversible=$3
+  sed -i -e '/^irreversible: /d' -e "s|^image: .*|image: $image|" "$file"
+  [ "$irreversible" != true ] || sed -i '/^image: /a irreversible: true' "$file"
+}
+
 update_environments() {
-  local copy=$1 file published
+  local copy=$1 file published irreversible
   while read -r file; do
     published=$(sed -n 's/^image: //p' "$copy/$file" 2>/dev/null || true)
+    irreversible=$(sed -n 's/^irreversible: //p' "$copy/$file" 2>/dev/null || true)
     install -Dm644 "$work/$file" "$copy/$file"
-    [ -z "$published" ] || sed -i "s|^image: .*|image: $published|" "$copy/$file"
+    [ -z "$published" ] || set_image "$copy/$file" "$published" "$irreversible"
   done < <(cd "$work" && find environments -type f)
 }
 
 push_platform() {
   local message=$1 copy
   copy=$(mktemp -d)
-  git clone -q "http://127.0.0.1:3000/$repository.git" "$copy" 2>/dev/null || fail "the Git server of the cluster refused the copy of $repository."
+  copy_repository "$copy"
   rm -rf "$copy/platform" "$copy/charts"
   cp -r "$work/platform" "$work/charts" "$copy/"
   printf 'image: %s\n' "$(sternway_image)" >"$copy/platform/images.yaml"
@@ -222,7 +282,7 @@ push_platform() {
     say "Git already has this content"
     return
   fi
-  commit_and_push "$copy" "$message"
+  commit_and_push "$copy" "$message" || { try_again push_platform "$message"; return; }
   k -n argocd annotate application root argocd.argoproj.io/refresh=normal --overwrite >/dev/null
 }
 
@@ -270,6 +330,7 @@ up() {
   open_gitea
   ensure_operator
   ensure_repository
+  ensure_robot
   load_sternway
   say "Sending the platform to Git"
   push_platform "chore: update the platform"
@@ -318,31 +379,50 @@ sync() {
 
 require_exact_image() {
   [[ "$1" =~ ^[a-z0-9./_-]+:[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?@sha256:[a-f0-9]{64}$ ]] ||
-    fail "use: publish <application> <address:version@sha256:digest>"
+    fail "use: publish <application> <address:version@sha256:digest> [--irreversible]"
+}
+
+change_in_git() {
+  local file=$1 change=$2 message=$3 copy
+  copy=$(mktemp -d)
+  copy_repository "$copy"
+  sed -i "$change" "$copy/$file"
+  git -C "$copy" add -A
+  if git -C "$copy" diff --cached --quiet; then
+    say "Git already has this content"
+    return
+  fi
+  commit_and_push "$copy" "$message" || try_again change_in_git "$@"
 }
 
 change_image_in_git() {
-  local application=$1 image=$2 copy file
+  local application=$1 image=$2 irreversible=${3:-false} copy file
   copy=$(mktemp -d)
-  git clone -q "http://127.0.0.1:3000/$repository.git" "$copy"
+  copy_repository "$copy"
   file="$copy/environments/local/$application.yaml"
   grep -q '^image: ' "$file" 2>/dev/null || fail "the application $application does not have an image in environments/local."
-  sed -i "s|^image: .*|image: $image|" "$file"
+  set_image "$file" "$image" "$irreversible"
   git -C "$copy" add -A
   if git -C "$copy" diff --cached --quiet; then
     say "This version is already in Git"
     return
   fi
-  commit_and_push "$copy" "deploy: $application ${image%@*}"
+  commit_and_push "$copy" "deploy: $application ${image%@*}" || { try_again change_image_in_git "$@"; return; }
   say "Published in Git: $application ${image%@*}"
 }
 
 publish() {
+  local irreversible=false
   require_exact_image "${2:-}"
+  case "${3:-}" in
+    "") ;;
+    --irreversible) irreversible=true ;;
+    *) fail "unknown option: $3" ;;
+  esac
   require_running
   take_lock
   open_gitea
-  change_image_in_git "$1" "$2"
+  change_image_in_git "$1" "$2" "$irreversible"
 }
 
 recheck() {
@@ -380,12 +460,13 @@ main() {
       require_running
       # shellcheck source=toolbox/verify.sh
       source "$work/toolbox/verify.sh"
-      # shellcheck source=toolbox/verdicts.sh
-      source "$work/toolbox/verdicts.sh"
+      # shellcheck source=toolbox/releases.sh
+      source "$work/toolbox/releases.sh"
       case "${1:-}" in
         "") verify ;;
-        verdicts) verify_verdicts ;;
-        *) fail "choose: verify, or verify verdicts" ;;
+        returns) verify_returns ;;
+        holds) verify_holds ;;
+        *) fail "choose: verify, verify returns, or verify holds" ;;
       esac
       ;;
     help | -h | --help) usage ;;

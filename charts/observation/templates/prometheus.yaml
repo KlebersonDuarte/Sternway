@@ -70,7 +70,7 @@ metadata:
     app.kubernetes.io/name: prometheus
 spec:
   serviceName: prometheus
-  replicas: 1
+  replicas: {{ .Values.prometheus.replicas }}
   selector:
     matchLabels:
       app.kubernetes.io/name: prometheus

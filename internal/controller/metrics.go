@@ -8,11 +8,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	"github.com/KlebersonDuarte/sternway/api/v1alpha1"
+	"github.com/KlebersonDuarte/Sternway/api/v1alpha1"
 )
 
 var checkStarted = prometheus.NewDesc("sternway_release_check_started_seconds",
-	"When the check of a version started.", []string{"app", "namespace", "version", "digest", "check", "verdict", "reason"}, nil)
+	"When the check of a version started.", []string{"app", "namespace", "version", "digest", "check", "verdict", "reason", "returned_to"}, nil)
 
 type Metrics struct {
 	Reader     client.Reader
@@ -34,8 +34,12 @@ func (m *Metrics) Collect(metrics chan<- prometheus.Metric) {
 			if check.Status.Verdict == "" {
 				continue
 			}
+			returnedTo := ""
+			if check.Status.Verdict == returnedVerdict {
+				returnedTo = check.Status.Rollback.Version
+			}
 			metrics <- prometheus.MustNewConstMetric(checkStarted, prometheus.GaugeValue, float64(check.Spec.StartedAt.Unix()),
-				check.Spec.Deployment, check.Namespace, check.Spec.Version, check.Spec.Digest, check.Name, string(check.Status.Verdict), check.Status.Reason)
+				check.Spec.Deployment, check.Namespace, check.Spec.Version, check.Spec.Digest, check.Name, string(check.Status.Verdict), check.Status.Reason, returnedTo)
 		}
 	}
 }

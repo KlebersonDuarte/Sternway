@@ -1,4 +1,5 @@
 image: ""
+irreversible: false
 host: ""
 replicas: 2
 port: 8000

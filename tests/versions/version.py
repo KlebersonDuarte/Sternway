@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 import sys
 import time
 
@@ -7,10 +8,13 @@ import uvicorn
 from starlette.middleware import Middleware
 from starlette.responses import JSONResponse
 
-from app.main import app
+PROBLEM = os.environ["PROBLEM"]
+if PROBLEM == "lost":
+    os.environ["DATABASE_URL"] = re.sub(r"@[^/]+/", "@nowhere.invalid:5432/", os.environ["DATABASE_URL"])
+
+from app.main import app  # noqa: E402
 
 HEALTH = ("/livez", "/readyz", "/health")
-PROBLEM = os.environ["PROBLEM"]
 
 
 class Misbehave:
@@ -18,11 +22,15 @@ class Misbehave:
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == "/readyz" and PROBLEM == "stuck":
+            await JSONResponse({"status": "never ready on purpose"}, status_code=503)(scope, receive, send)
+            return
         if scope["type"] == "http" and scope["path"] not in HEALTH:
             if PROBLEM == "broken":
                 await JSONResponse({"detail": "broken on purpose"}, status_code=500)(scope, receive, send)
                 return
-            await asyncio.sleep(0.8)
+            if PROBLEM == "slow":
+                await asyncio.sleep(0.8)
         await self.app(scope, receive, send)
 
 

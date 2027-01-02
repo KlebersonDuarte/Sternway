@@ -14,7 +14,7 @@ FROM source AS build
 RUN go build -trimpath -ldflags="-s -w" -o /sternway ./cmd/sternway
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-LABEL org.opencontainers.image.source=https://github.com/KlebersonDuarte/sternway \
+LABEL org.opencontainers.image.source=https://github.com/KlebersonDuarte/Sternway \
       org.opencontainers.image.licenses=Apache-2.0
 COPY --from=build /sternway /sternway
 ENTRYPOINT ["/sternway"]

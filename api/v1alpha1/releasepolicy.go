@@ -22,6 +22,17 @@ type ReleasePolicySpec struct {
 	// +kubebuilder:default={}
 	// +optional
 	Measurements Measurements `json:"measurements,omitzero"`
+
+	// Without it, a rejected version waits for a person.
+	// +optional
+	Rollback *RollbackPolicy `json:"rollback,omitempty"`
+}
+
+type RollbackPolicy struct {
+	// File of the Git repository with the line "image:" of this application.
+	// +kubebuilder:validation:MaxLength=200
+	// +kubebuilder:validation:Pattern=`^environments/[a-z0-9-]+(/[a-z0-9-]+)*\.yaml$`
+	File string `json:"file"`
 }
 
 // +kubebuilder:validation:XValidation:rule="!has(self.warmUpSeconds) || !has(self.observeSeconds) || self.warmUpSeconds + 30 <= self.observeSeconds",message="observeSeconds must be at least 30 seconds longer than warmUpSeconds"
@@ -82,6 +93,7 @@ type Measurements struct {
 // +kubebuilder:printcolumn:name="Deployment",type=string,JSONPath=`.spec.deployment`
 // +kubebuilder:printcolumn:name="Errors %",type=integer,JSONPath=`.spec.limits.errorPercent`
 // +kubebuilder:printcolumn:name="Slow ms",type=integer,JSONPath=`.spec.limits.slowMilliseconds`
+// +kubebuilder:printcolumn:name="Returns in",type=string,JSONPath=`.spec.rollback.file`
 // +kubebuilder:printcolumn:name="Observe s",type=integer,JSONPath=`.spec.limits.observeSeconds`
 // +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63",message="the name of a policy can have at most 63 characters"
 type ReleasePolicy struct {
